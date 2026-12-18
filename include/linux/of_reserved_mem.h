@@ -45,6 +45,7 @@ int of_reserved_mem_region_to_resource(const struct device_node *np,
 int of_reserved_mem_region_to_resource_byname(const struct device_node *np,
 					      const char *name, struct resource *res);
 int of_reserved_mem_region_count(const struct device_node *np);
+void __init of_reserved_mem_reset(void);
 
 #else
 

@@ -392,6 +392,9 @@ static int mtu3_probe(struct platform_device *pdev)
 
 	switch (ssusb->dr_mode) {
 	case USB_DR_MODE_PERIPHERAL:
+		ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_DEVICE);
+		if (ssusb->num_phys > 0)
+			phy_set_mode(ssusb->phys[0], PHY_MODE_USB_DEVICE);
 		ret = ssusb_gadget_init(ssusb);
 		if (ret) {
 			dev_err(dev, "failed to initialize gadget\n");

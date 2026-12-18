@@ -83,8 +83,8 @@ static inline void mtu3_ss_func_set(struct mtu3 *mtu, bool enable)
 static inline void mtu3_hs_softconn_set(struct mtu3 *mtu, bool enable)
 {
 	if (enable) {
-		mtu3_setbits(mtu->mac_base, U3D_POWER_MANAGEMENT,
-			SOFT_CONN | SUSPENDM_ENABLE);
+		mtu3_clrbits(mtu->mac_base, U3D_POWER_MANAGEMENT, SUSPENDM_ENABLE);
+		mtu3_setbits(mtu->mac_base, U3D_POWER_MANAGEMENT, SOFT_CONN);
 	} else {
 		mtu3_clrbits(mtu->mac_base, U3D_POWER_MANAGEMENT,
 			SOFT_CONN | SUSPENDM_ENABLE);
@@ -358,7 +358,10 @@ void mtu3_start(struct mtu3 *mtu)
 		mtu3_readl(mbase, U3D_DEVICE_CONTROL));
 
 	mtu3_dev_power_on(mtu);
+	ssusb_check_clocks(mtu->ssusb, 0);
 	mtu3_csr_init(mtu);
+	if (of_property_read_bool(mtu->dev->of_node, "mediatek,force-vbus"))
+		mtu3_setbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
 	mtu3_set_speed(mtu, mtu->speed);
 
 	/* Initialize the default interrupts */
@@ -659,8 +662,11 @@ static void mtu3_regs_init(struct mtu3 *mtu)
 
 	/* U2/U3 detected by HW */
 	mtu3_writel(mbase, U3D_DEVICE_CONF, 0);
-	/* vbus detected by HW */
-	mtu3_clrbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+	/* vbus detected by HW unless board uses force-vbus (e.g. external Type-C TCPC) */
+	if (of_property_read_bool(mtu->dev->of_node, "mediatek,force-vbus"))
+		mtu3_setbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+	else
+		mtu3_clrbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
 	/* use new QMU format when HW version >= 0x1003 */
 	if (mtu->gen2cp)
 		mtu3_writel(mbase, U3D_QFCR, ~0x0);
@@ -792,8 +798,21 @@ static irqreturn_t mtu3_irq(int irq, void *data)
 	struct mtu3 *mtu = (struct mtu3 *)data;
 	unsigned long flags;
 	u32 level1;
+	u32 sts2;
 
 	spin_lock_irqsave(&mtu->lock, flags);
+
+	sts2 = mtu3_readl(mtu->ippc_base, U3D_SSUSB_IP_PW_STS2);
+	if (!(sts2 & SSUSB_U2_MAC_SYS_RST_B_STS)) {
+		dev_err_ratelimited(mtu->dev,
+			"mtu3_irq: mac2 clk off! sts1=%#x sts2=%#x pw2=%#x u2c=%#x\n",
+			mtu3_readl(mtu->ippc_base, U3D_SSUSB_IP_PW_STS1),
+			sts2,
+			mtu3_readl(mtu->ippc_base, U3D_SSUSB_IP_PW_CTRL2),
+			mtu3_readl(mtu->ippc_base, SSUSB_U2_CTRL(0)));
+		spin_unlock_irqrestore(&mtu->lock, flags);
+		return IRQ_HANDLED;
+	}
 
 	/* U3D_LV1ISR is RU */
 	level1 = mtu3_readl(mtu->mac_base, U3D_LV1ISR);
@@ -905,7 +924,8 @@ static int mtu3_set_dma_mask(struct mtu3 *mtu)
 	u32 value;
 
 	value = mtu3_readl(mtu->mac_base, U3D_MISC_CTRL);
-	if (value & DMA_ADDR_36BIT) {
+	/* Keep 32-bit DMA mask on MT6835 until 36-bit bus/IOMMU path is wired */
+	if (0 && (value & DMA_ADDR_36BIT)) {
 		is_36bit = true;
 		ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(36));
 		/* If set 36-bit DMA mask fails, fall back to 32-bit DMA mask */
@@ -913,8 +933,10 @@ static int mtu3_set_dma_mask(struct mtu3 *mtu)
 			is_36bit = false;
 			ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 		}
+	} else {
+		ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 	}
-	dev_info(dev, "dma mask: %s bits\n", is_36bit ? "36" : "32");
+	dev_info(dev, "dma mask: %s bits (misc=%#x)\n", is_36bit ? "36" : "32", value);
 
 	return ret;
 }

@@ -1755,6 +1755,18 @@ static int mmc_sd_suspend(struct mmc_host *host)
 {
 	int err;
 
+	/*
+	 * vegas: the root filesystem lives on this card. With
+	 * "keep-power-in-suspend" leave it powered and selected across system
+	 * sleep instead of power-cycling it and re-initialising it on resume,
+	 * which this card/host pair does not survive (card stuck busy, removed).
+	 */
+	if (host->pm_caps & MMC_PM_KEEP_POWER) {
+		pr_debug("%s: keeping SD card powered in suspend\n",
+			 mmc_hostname(host));
+		return 0;
+	}
+
 	err = _mmc_sd_suspend(host);
 	if (!err) {
 		pm_runtime_disable(&host->card->dev);

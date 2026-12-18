@@ -125,6 +125,8 @@ static int mtu3_ep_enable(struct mtu3_ep *mep)
 		return ret;
 	}
 
+	dev_dbg(mtu->dev, "ep_enable %s maxp=%d gpd_dma=%pad\n",
+		mep->name, mep->maxp, &mep->gpd_ring.dma);
 	mtu3_qmu_start(mep);
 
 	return 0;
