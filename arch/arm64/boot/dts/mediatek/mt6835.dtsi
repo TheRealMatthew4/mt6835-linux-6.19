@@ -855,7 +855,18 @@
 			opp-1350000000 { opp-hz = /bits/ 64 <1350000000>; opp-microvolt = <1000000>, <1000000>; };
 			opp-1400000000 { opp-hz = /bits/ 64 <1400000000>; opp-microvolt = <1000000>, <1000000>; };
 			opp-1450000000 { opp-hz = /bits/ 64 <1450000000>; opp-microvolt = <1000000>, <1000000>; };
-			opp-1500000000 { opp-hz = /bits/ 64 <1500000000>; opp-microvolt = <1000000>, <1000000>; };
+			/* 1.05 V points (user-approved ceiling, 2026-12-17) */
+			opp-1500000000 { opp-hz = /bits/ 64 <1500000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1550000000 { opp-hz = /bits/ 64 <1550000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1600000000 { opp-hz = /bits/ 64 <1600000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1650000000 { opp-hz = /bits/ 64 <1650000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1700000000 { opp-hz = /bits/ 64 <1700000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1750000000 { opp-hz = /bits/ 64 <1750000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1800000000 { opp-hz = /bits/ 64 <1800000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1850000000 { opp-hz = /bits/ 64 <1850000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1900000000 { opp-hz = /bits/ 64 <1900000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-1950000000 { opp-hz = /bits/ 64 <1950000000>; opp-microvolt = <1050000>, <1050000>; };
+			opp-2000000000 { opp-hz = /bits/ 64 <2000000000>; opp-microvolt = <1050000>, <1050000>; };
 		};
 
 		/* Mali-G57 MC2 GPU (upstream driver: drivers/gpu/drm/panfrost/) */
