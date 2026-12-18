@@ -927,3 +927,20 @@
 	memory-region = <&wifi_mem>;
 	status = "okay";
 };
+
+/*
+ * Big-cluster (A76) boost above the firmware table (2400 MHz). Each step passed
+ * error-checking stress tests, including clock changes under load and at idle
+ * (2026-12-18); 3000 MHz at 900 mV passed 10 minutes on all cores. Boost OPPs are
+ * off until boost is enabled (/sys/devices/system/cpu/cpufreq/boost), which the
+ * Turbo / Ultra Turbo modes do. Little-cluster overclock is NOT safe (its rail is
+ * shared with the CCI and managed by MCUPM): crashed with the cluster idle.
+ */
+&performance {
+	mediatek,boost-domain = <1>;
+	/* each step has margin over its tested minimum, except 3000 (limit at the 900 mV cap) */
+	mediatek,boost-opps = <3000000 900000>, <2900000 900000>, <2800000 875000>,
+			      <2700000 850000>, <2600000 825000>, <2500000 825000>;
+	boost-proc-supply = <&mt6377_vbuck1_reg>;
+	boost-sram-supply = <&mt6377_vsram_proc1_reg>;
+};

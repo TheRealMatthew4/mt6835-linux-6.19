@@ -33,7 +33,10 @@
 	 */
 	performance: performance-controller@11bc10 {
 		compatible = "mediatek,cpufreq-hw";
-		reg = <0 0x0011bc10 0 0x120>, <0 0x0011bd30 0 0x120>;
+		/* LUT domain 0 (little), 1 (big); then ARMPLL_BL_CON1 and the mcusys big-cluster
+		 * clock mux, used for the big cluster's boost OPPs (mapped, never claimed) */
+		reg = <0 0x0011bc10 0 0x120>, <0 0x0011bd30 0 0x120>,
+		      <0 0x1000c21c 0 0x4>, <0 0x0c53a2a4 0 0x4>;
 		#performance-domain-cells = <1>;
 	};
 
