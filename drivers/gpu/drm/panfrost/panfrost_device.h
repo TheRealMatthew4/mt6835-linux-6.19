@@ -105,6 +105,8 @@ struct panfrost_compatible {
 	int num_pm_domains;
 	/* Only required if num_pm_domains > 1. */
 	const char * const *pm_domain_names;
+	/* Multiple supplies, ordered so raising voltage works front to back (devfreq via OPP core) */
+	bool devfreq_multi_supply;
 
 	/* Vendor implementation quirks callback */
 	void (*vendor_quirk)(struct panfrost_device *pfdev);

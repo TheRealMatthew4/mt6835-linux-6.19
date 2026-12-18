@@ -476,7 +476,9 @@ static int panfrost_device_resume(struct device *dev)
 	struct panfrost_device *pfdev = dev_get_drvdata(dev);
 	int ret;
 
-	if (pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) {
+	/* vegas: without an OPP table (no devfreq) there is nothing to restore */
+	if ((pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) &&
+	    pfdev->pfdevfreq.opp_of_table_added) {
 		unsigned long freq = pfdev->pfdevfreq.fast_rate;
 		struct dev_pm_opp *opp;
 
@@ -512,7 +514,8 @@ err_bus_clk:
 	if (pfdev->comp->pm_features & BIT(GPU_PM_CLK_DIS))
 		clk_disable(pfdev->clock);
 err_clk:
-	if (pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF))
+	if ((pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) &&
+	    pfdev->pfdevfreq.opp_of_table_added)
 		dev_pm_opp_set_opp(dev, NULL);
 	return ret;
 }
@@ -533,7 +536,8 @@ static int panfrost_device_suspend(struct device *dev)
 		clk_disable(pfdev->clock);
 	}
 
-	if (pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF))
+	if ((pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) &&
+	    pfdev->pfdevfreq.opp_of_table_added)
 		dev_pm_opp_set_opp(dev, NULL);
 
 	return 0;
