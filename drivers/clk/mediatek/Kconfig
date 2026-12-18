@@ -1137,4 +1137,35 @@ config COMMON_CLK_MT8516_AUDSYS
 	help
 	  This driver supports MediaTek MT8516 audsys clocks.
 
+
+config COMMON_CLK_MT6835
+	tristate "Clock driver for MediaTek MT6835"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	select COMMON_CLK_MEDIATEK
+	default ARCH_MEDIATEK
+	help
+	  This driver supports MediaTek MT6835 basic clocks (apmixedsys,
+	  topckgen, and vlp_cksys).
+
+config COMMON_CLK_MT6835_BUS
+	tristate "Clock driver for MediaTek MT6835 infracfg_ao"
+	depends on COMMON_CLK_MT6835
+	default COMMON_CLK_MT6835
+	help
+	  This driver supports MediaTek MT6835 infracfg_ao clocks.
+
+config COMMON_CLK_MT6835_PERI
+	tristate "Clock driver for MediaTek MT6835 pericfg_ao and imp_iic_wrap"
+	depends on COMMON_CLK_MT6835
+	default COMMON_CLK_MT6835
+	help
+	  This driver supports MediaTek MT6835 pericfg_ao and I2C wrap clocks.
+
+config COMMON_CLK_MT6835_MMSYS
+	tristate "Clock driver for MediaTek MT6835 mmsys and mminfra"
+	depends on COMMON_CLK_MT6835
+	default COMMON_CLK_MT6835
+	help
+	  This driver supports MediaTek MT6835 display/mmsys clocks.
+
 endmenu

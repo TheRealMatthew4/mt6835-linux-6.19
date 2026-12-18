@@ -271,6 +271,9 @@ static int mtk_eint_irq_request_resources(struct irq_data *d)
 	err = eint->gpio_xlate->get_gpio_n(eint->pctl, d->hwirq,
 					   &gpio_n, &gpio_c);
 	if (err < 0) {
+		/* Virtual/direct EINTs (e.g. SPMI RCS EINT 209) have no backing GPIO pad */
+		if (d->hwirq < eint->hw->ap_num)
+			return 0;
 		dev_err(eint->dev, "Can not find pin\n");
 		return err;
 	}
@@ -297,10 +300,9 @@ static void mtk_eint_irq_release_resources(struct irq_data *d)
 	struct gpio_chip *gpio_c;
 	unsigned int gpio_n;
 
-	eint->gpio_xlate->get_gpio_n(eint->pctl, d->hwirq, &gpio_n,
-				     &gpio_c);
-
-	gpiochip_unlock_as_irq(gpio_c, gpio_n);
+	if (eint->gpio_xlate->get_gpio_n(eint->pctl, d->hwirq, &gpio_n,
+					 &gpio_c) == 0)
+		gpiochip_unlock_as_irq(gpio_c, gpio_n);
 }
 
 static struct irq_chip mtk_eint_irq_chip = {
