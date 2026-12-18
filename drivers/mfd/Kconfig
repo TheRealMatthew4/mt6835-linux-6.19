@@ -2566,5 +2566,14 @@ config MFD_MAX7360
 	  additional drivers must be enabled in order to use the functionality
 	  of the device.
 
+config MFD_MT6377_SPMI
+	tristate "MediaTek MT6377 SPMI PMIC"
+	depends on SPMI
+	select MFD_CORE
+	select REGMAP_SPMI
+	help
+	  Say yes here to add support for the MediaTek MT6377 SPMI PMIC MFD
+	  core, providing regulators, RTC, and power/home keys.
+
 endmenu
 endif

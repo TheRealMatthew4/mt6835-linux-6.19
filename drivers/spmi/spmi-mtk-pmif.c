@@ -3,8 +3,12 @@
 // Copyright (c) 2021 MediaTek Inc.
 
 #include <linux/clk.h>
+#include <linux/interrupt.h>
 #include <linux/iopoll.h>
+#include <linux/irq.h>
+#include <linux/irqdomain.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/property.h>
@@ -41,6 +45,7 @@ struct pmif_data {
 	const u32	*regs;
 	const u32	*spmimst_regs;
 	u32	soc_chan;
+	bool	clk_optional;
 };
 
 struct pmif {
@@ -51,6 +56,12 @@ struct pmif {
 	size_t nclks;
 	const struct pmif_data *data;
 	raw_spinlock_t lock;
+	int rcs_irq;
+	struct irq_domain *domain;
+	struct mutex rcs_irqlock;
+	bool *rcs_enable_hwirq;
+	int rcs_wake_count;
+	bool rcs_wake_armed;
 };
 
 static const char * const pmif_clock_names[] = {
@@ -272,6 +283,11 @@ static void pmif_writel(struct pmif *arb, u32 val, enum pmif_regs reg)
 	writel(val, arb->base + arb->data->regs[reg]);
 }
 
+static u32 mtk_spmi_readl(struct pmif *arb, enum spmi_regs reg)
+{
+	return readl(arb->spmimst_base + arb->data->spmimst_regs[reg]);
+}
+
 static void mtk_spmi_writel(struct pmif *arb, u32 val, enum spmi_regs reg)
 {
 	writel(val, arb->spmimst_base + arb->data->spmimst_regs[reg]);
@@ -446,11 +462,146 @@ static const struct pmif_data mt8195_pmif_arb = {
 	.soc_chan = 2,
 };
 
+/*
+ * MT6835 uses the same PMIF (mt6xxx_regs) and SPMIMST (mt6853_spmi_regs)
+ * register layout as MT8195, with AP software channel 2 (ap_swinf_no = 2).
+ * Clocks are optional because stock MT6835 DT omits them (enabled by preloader).
+ */
+static const struct pmif_data mt6835_pmif_arb = {
+	.regs = mt8195_regs,
+	.spmimst_regs = mt8195_spmi_regs,
+	.soc_chan = 2,
+	.clk_optional = true,
+};
+
+static void mtk_spmi_rcs_irq_lock(struct irq_data *data)
+{
+	struct pmif *arb = irq_data_get_irq_chip_data(data);
+
+	mutex_lock(&arb->rcs_irqlock);
+}
+
+static void mtk_spmi_rcs_irq_sync_unlock(struct irq_data *data)
+{
+	struct pmif *arb = irq_data_get_irq_chip_data(data);
+	bool want = arb->rcs_wake_count > 0;
+
+	/* forward wake requests from PMIC interrupts to the EINT parent */
+	if (want != arb->rcs_wake_armed && !irq_set_irq_wake(arb->rcs_irq, want))
+		arb->rcs_wake_armed = want;
+	mutex_unlock(&arb->rcs_irqlock);
+}
+
+static int mtk_spmi_rcs_irq_set_wake(struct irq_data *data, unsigned int on)
+{
+	struct pmif *arb = irq_data_get_irq_chip_data(data);
+
+	arb->rcs_wake_count += on ? 1 : -1;
+	return 0;
+}
+
+static void mtk_spmi_rcs_irq_enable(struct irq_data *data)
+{
+	struct pmif *arb = irq_data_get_irq_chip_data(data);
+
+	arb->rcs_enable_hwirq[irqd_to_hwirq(data)] = true;
+}
+
+static void mtk_spmi_rcs_irq_disable(struct irq_data *data)
+{
+	struct pmif *arb = irq_data_get_irq_chip_data(data);
+
+	arb->rcs_enable_hwirq[irqd_to_hwirq(data)] = false;
+}
+
+static const struct irq_chip mtk_spmi_rcs_irq_chip = {
+	.name			= "mtk-spmi-rcs",
+	.irq_bus_lock		= mtk_spmi_rcs_irq_lock,
+	.irq_bus_sync_unlock	= mtk_spmi_rcs_irq_sync_unlock,
+	.irq_enable		= mtk_spmi_rcs_irq_enable,
+	.irq_disable		= mtk_spmi_rcs_irq_disable,
+	.irq_set_wake		= mtk_spmi_rcs_irq_set_wake,
+};
+
+static int mtk_spmi_rcs_irq_map(struct irq_domain *d, unsigned int virq,
+				irq_hw_number_t hw)
+{
+	struct pmif *arb = d->host_data;
+
+	irq_set_chip_data(virq, arb);
+	irq_set_chip(virq, &mtk_spmi_rcs_irq_chip);
+	irq_set_nested_thread(virq, 1);
+	irq_set_parent(virq, arb->rcs_irq);
+	irq_set_noprobe(virq);
+
+	return 0;
+}
+
+static const struct irq_domain_ops mtk_spmi_rcs_irq_domain_ops = {
+	.map	= mtk_spmi_rcs_irq_map,
+	.xlate	= irq_domain_xlate_onetwocell,
+};
+
+static irqreturn_t mtk_spmi_rcs_irq_handler(int irq, void *data)
+{
+	struct pmif *arb = data;
+	unsigned int slv_irq_sta;
+	int i;
+
+	for (i = 0; i < SPMI_MAX_SLAVE_ID; i++) {
+		slv_irq_sta = mtk_spmi_readl(arb, SPMI_SLV_3_0_EINT + (i / 4));
+		slv_irq_sta = (slv_irq_sta >> ((i % 4) * 8)) & 0xFF;
+
+		mtk_spmi_writel(arb, 0xFF << ((i % 4) * 8),
+				SPMI_SLV_3_0_EINT + (i / 4));
+		if (arb->rcs_enable_hwirq[i] && slv_irq_sta)
+			handle_nested_irq(irq_find_mapping(arb->domain, i));
+	}
+
+	return IRQ_HANDLED;
+}
+
+static int mtk_spmi_rcs_irq_register(struct platform_device *pdev,
+				     struct pmif *arb, int irq)
+{
+	int i, ret;
+
+	arb->rcs_irq = irq;
+	mutex_init(&arb->rcs_irqlock);
+	arb->rcs_enable_hwirq = devm_kcalloc(&pdev->dev, SPMI_MAX_SLAVE_ID,
+					     sizeof(*arb->rcs_enable_hwirq),
+					     GFP_KERNEL);
+	if (!arb->rcs_enable_hwirq)
+		return -ENOMEM;
+
+	arb->domain = irq_domain_create_linear(dev_fwnode(&pdev->dev),
+					       SPMI_MAX_SLAVE_ID,
+					       &mtk_spmi_rcs_irq_domain_ops,
+					       arb);
+	if (!arb->domain)
+		return -ENODEV;
+
+	for (i = 0; i < SPMI_MAX_SLAVE_ID; i++)
+		mtk_spmi_writel(arb, 0xFF << ((i % 4) * 8),
+				SPMI_SLV_3_0_EINT + (i / 4));
+
+	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL,
+					mtk_spmi_rcs_irq_handler, IRQF_ONESHOT,
+					mtk_spmi_rcs_irq_chip.name, arb);
+	if (ret) {
+		irq_domain_remove(arb->domain);
+		arb->domain = NULL;
+		return ret;
+	}
+
+	return 0;
+}
+
 static int mtk_spmi_probe(struct platform_device *pdev)
 {
 	struct pmif *arb;
 	struct spmi_controller *ctrl;
-	int err, i;
+	int err, i, rcs_irq;
 	u32 chan_offset;
 
 	ctrl = devm_spmi_controller_alloc(&pdev->dev, sizeof(*arb));
@@ -476,7 +627,10 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 	for (i = 0; i < arb->nclks; i++)
 		arb->clks[i].id = pmif_clock_names[i];
 
-	err = clk_bulk_get(&pdev->dev, arb->nclks, arb->clks);
+	if (arb->data->clk_optional)
+		err = clk_bulk_get_optional(&pdev->dev, arb->nclks, arb->clks);
+	else
+		err = clk_bulk_get(&pdev->dev, arb->nclks, arb->clks);
 	if (err) {
 		dev_err(&pdev->dev, "Failed to get clocks: %d\n", err);
 		return err;
@@ -501,6 +655,13 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 
 	raw_spin_lock_init(&arb->lock);
 
+	rcs_irq = platform_get_irq_byname_optional(pdev, "rcs_irq");
+	if (rcs_irq > 0) {
+		err = mtk_spmi_rcs_irq_register(pdev, arb, rcs_irq);
+		if (err)
+			dev_warn(&pdev->dev, "Failed to register RCS IRQ: %d\n", err);
+	}
+
 	platform_set_drvdata(pdev, ctrl);
 
 	err = spmi_controller_add(ctrl);
@@ -510,6 +671,8 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 	return 0;
 
 err_domain_remove:
+	if (arb->domain)
+		irq_domain_remove(arb->domain);
 	clk_bulk_disable_unprepare(arb->nclks, arb->clks);
 err_put_clks:
 	clk_bulk_put(arb->nclks, arb->clks);
@@ -521,6 +684,8 @@ static void mtk_spmi_remove(struct platform_device *pdev)
 	struct spmi_controller *ctrl = platform_get_drvdata(pdev);
 	struct pmif *arb = spmi_controller_get_drvdata(ctrl);
 
+	if (arb->domain)
+		irq_domain_remove(arb->domain);
 	spmi_controller_remove(ctrl);
 	clk_bulk_disable_unprepare(arb->nclks, arb->clks);
 	clk_bulk_put(arb->nclks, arb->clks);
@@ -528,6 +693,9 @@ static void mtk_spmi_remove(struct platform_device *pdev)
 
 static const struct of_device_id mtk_spmi_match_table[] = {
 	{
+		.compatible = "mediatek,mt6835-spmi",
+		.data = &mt6835_pmif_arb,
+	}, {
 		.compatible = "mediatek,mt6873-spmi",
 		.data = &mt6873_pmif_arb,
 	}, {
