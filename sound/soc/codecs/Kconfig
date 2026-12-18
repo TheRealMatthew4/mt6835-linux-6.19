@@ -2733,6 +2733,13 @@ config SND_SOC_MT6358
 	  Enable support for the platform which uses MT6358 as
 	  external codec device.
 
+config SND_SOC_MT6377
+	tristate "MediaTek MT6377 Codec"
+	depends on MFD_MT6377_SPMI || COMPILE_TEST
+	help
+	  Analog audio (microphones, earpiece, headset) of the MediaTek
+	  MT6377 PMIC, ported from the vendor driver.
+
 config SND_SOC_MT6359
 	tristate "MediaTek MT6359 Codec"
 	depends on MTK_PMIC_WRAP
