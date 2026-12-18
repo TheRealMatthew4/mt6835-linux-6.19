@@ -1050,6 +1050,17 @@ static const struct panfrost_compatible mediatek_mt8370_data = {
 	.gpu_quirks = BIT(GPU_QUIRK_FORCE_AARCH64_PGTABLE),
 };
 
+/* SRAM first: the OPP core raises supplies in this order and lowers them in reverse */
+static const char * const mt6835_supplies[] = { "sram", "mali", NULL };
+static const struct panfrost_compatible mediatek_mt6835_data = {
+	.num_supplies = ARRAY_SIZE(mt6835_supplies) - 1,
+	.supply_names = mt6835_supplies,
+	.num_pm_domains = 2, /* DT: core0, core1 = MFG2, MFG3 */
+	.pm_domain_names = mediatek_pm_domains,
+	.devfreq_multi_supply = true,
+	.gpu_quirks = BIT(GPU_QUIRK_FORCE_AARCH64_PGTABLE),
+};
+
 static const struct of_device_id dt_match[] = {
 	/* Set first to probe before the generic compatibles */
 	{ .compatible = "amlogic,meson-gxm-mali",
@@ -1067,6 +1078,7 @@ static const struct of_device_id dt_match[] = {
 	{ .compatible = "arm,mali-t880", .data = &default_data, },
 	{ .compatible = "arm,mali-bifrost", .data = &default_data, },
 	{ .compatible = "arm,mali-valhall-jm", .data = &default_data, },
+	{ .compatible = "mediatek,mt6835-mali", .data = &mediatek_mt6835_data },
 	{ .compatible = "mediatek,mt8183-mali", .data = &mediatek_mt8183_data },
 	{ .compatible = "mediatek,mt8183b-mali", .data = &mediatek_mt8183_b_data },
 	{ .compatible = "mediatek,mt8186-mali", .data = &mediatek_mt8186_data },

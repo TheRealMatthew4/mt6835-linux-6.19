@@ -7,6 +7,8 @@
 #include <linux/nvmem-consumer.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
+#include <linux/regulator/consumer.h>
+#include <linux/pm_qos.h>
 
 #include <drm/drm_print.h>
 
@@ -116,6 +118,48 @@ static int panfrost_read_speedbin(struct device *dev)
 	return devm_pm_opp_set_supported_hw(dev, &val, 1);
 }
 
+
+/*
+ * vegas: GPUs with two supplies (SRAM, core) need an explicit helper, the OPP
+ * core does not program multi-supply voltages by itself.  Rails that rise are
+ * raised SRAM first, then core; rails that fall are lowered core first, then
+ * SRAM, so the SRAM rail never sits below the core rail.
+ * Supply index 0 = "sram", index 1 = "mali" (see mt6835_supplies).
+ */
+static int panfrost_two_supply_config_regulators(struct device *dev,
+		struct dev_pm_opp *old_opp, struct dev_pm_opp *new_opp,
+		struct regulator **regulators, unsigned int count)
+{
+	struct dev_pm_opp_supply new_s[2] = {}, old_s[2] = {};
+	int i, ret;
+
+	if (count != 2)
+		return -EINVAL;
+	ret = dev_pm_opp_get_supplies(new_opp, new_s);
+	if (ret)
+		return ret;
+	if (!old_opp || dev_pm_opp_get_supplies(old_opp, old_s))
+		memset(old_s, 0, sizeof(old_s));
+
+	for (i = 0; i < 2; i++) {		/* raise: sram, then core */
+		if (new_s[i].u_volt > old_s[i].u_volt) {
+			ret = regulator_set_voltage_triplet(regulators[i],
+				new_s[i].u_volt_min, new_s[i].u_volt, new_s[i].u_volt_max);
+			if (ret)
+				return ret;
+		}
+	}
+	for (i = 1; i >= 0; i--) {		/* lower: core, then sram */
+		if (new_s[i].u_volt < old_s[i].u_volt) {
+			ret = regulator_set_voltage_triplet(regulators[i],
+				new_s[i].u_volt_min, new_s[i].u_volt, new_s[i].u_volt_max);
+			if (ret)
+				return ret;
+		}
+	}
+	return 0;
+}
+
 int panfrost_devfreq_init(struct panfrost_device *pfdev)
 {
 	int ret;
@@ -127,7 +171,7 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
 	unsigned long freq = ULONG_MAX;
 
-	if (pfdev->comp->num_supplies > 1) {
+	if (pfdev->comp->num_supplies > 1 && !pfdev->comp->devfreq_multi_supply) {
 		/*
 		 * GPUs with more than 1 supply require platform-specific handling:
 		 * continue without devfreq
@@ -140,7 +184,16 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 	if (ret)
 		return ret;
 
-	ret = devm_pm_opp_set_regulators(dev, pfdev->comp->supply_names);
+	if (pfdev->comp->devfreq_multi_supply) {
+		struct dev_pm_opp_config cfg = {
+			.regulator_names = pfdev->comp->supply_names,
+			.config_regulators = panfrost_two_supply_config_regulators,
+		};
+
+		ret = devm_pm_opp_set_config(dev, &cfg);
+	} else {
+		ret = devm_pm_opp_set_regulators(dev, pfdev->comp->supply_names);
+	}
 	if (ret) {
 		/* Continue if the optional regulator is missing */
 		if (ret != -ENODEV) {
@@ -213,6 +266,14 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 		return PTR_ERR(devfreq);
 	}
 	pfdevfreq->devfreq = devfreq;
+
+	/*
+	 * vegas: boot capped at the vendor's stock maximum (1100 MHz).  OPPs above
+	 * that are overclock test points: raise via
+	 * /sys/class/devfreq/<gpu>/max_freq, a reboot returns to the safe cap.
+	 */
+	if (pfdev->comp->devfreq_multi_supply)
+		dev_pm_qos_update_request(&devfreq->user_max_freq_req, 1100000);
 
 	cooling = devfreq_cooling_em_register(devfreq, NULL);
 	if (IS_ERR(cooling))
