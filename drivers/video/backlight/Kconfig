@@ -199,6 +199,13 @@ config BACKLIGHT_KTD2801
 	  Say Y to enable the backlight driver for the Kinetic KTD2801 1-wire
 	  GPIO-controlled backlight found in Samsung Galaxy Core Prime VE LTE.
 
+config BACKLIGHT_AW99703
+	tristate "Awinic AW99703 / KTD3136 Backlight Driver"
+	depends on I2C
+	help
+	  If you have an Awinic AW99703 or Kinetic KTD3136 I2C backlight
+	  controller, say Y to enable this driver.
+
 config BACKLIGHT_KTZ8866
 	tristate "Backlight Driver for Kinetic KTZ8866"
 	depends on I2C
