@@ -134,6 +134,7 @@ struct lvts_data {
 	int temp_offset;
 	int gt_calib_bit_offset;
 	unsigned int def_calibration;
+	u32 calib_mask;		/* 0: use all three calibration bytes */
 };
 
 struct lvts_sensor {
@@ -731,6 +732,8 @@ static int lvts_calibration_init(struct device *dev, struct lvts_ctrl *lvts_ctrl
 				(efuse_calibration[sensor->cal_offsets[0]] << 0) +
 				(efuse_calibration[sensor->cal_offsets[1]] << 8) +
 				(efuse_calibration[sensor->cal_offsets[2]] << 16);
+			if (lvts_ctrl->lvts_data->calib_mask)
+				lvts_ctrl->calibration[i] &= lvts_ctrl->lvts_data->calib_mask;
 		} else if (lvts_ctrl->lvts_data->def_calibration) {
 			lvts_ctrl->calibration[i] = lvts_ctrl->lvts_data->def_calibration;
 		} else {
@@ -1586,6 +1589,86 @@ static const struct lvts_ctrl_data mt8188_lvts_ap_data_ctrl[] = {
 	}
 };
 
+/*
+ * MT6835: one 18-word efuse block (0x11c101c0). Word 0 bits 31:24 hold the
+ * golden temperature; each sensor has a 16-bit count_r, two per word from
+ * word 1 (even sensor in the upper half). Layout from the vendor
+ * mt6835_efuse_to_cal_data(); controller/sensor mapping from mt6835_tc_settings.
+ */
+static const struct lvts_ctrl_data mt6835_lvts_mcu_data_ctrl[] = {
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6835_MCU_BIG_CPU0,
+			  .cal_offsets = { 0x06, 0x07, 0x07 } },
+			{ .dt_id = MT6835_MCU_BIG_CPU1,
+			  .cal_offsets = { 0x04, 0x05, 0x05 } },
+			{ .dt_id = MT6835_MCU_BIG_CPU2,
+			  .cal_offsets = { 0x0a, 0x0b, 0x0b } },
+			{ .dt_id = MT6835_MCU_BIG_CPU3,
+			  .cal_offsets = { 0x08, 0x09, 0x09 } }
+		},
+		VALID_SENSOR_MAP(1, 1, 1, 1),
+		.offset = 0x0,
+		.mode = LVTS_MSR_FILTERED_MODE,
+	},
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6835_MCU_LITTLE_CPU0,
+			  .cal_offsets = { 0x0e, 0x0f, 0x0f } },
+			{ .dt_id = MT6835_MCU_LITTLE_CPU1,
+			  .cal_offsets = { 0x0c, 0x0d, 0x0d } },
+			{ .dt_id = MT6835_MCU_LITTLE_CPU2,
+			  .cal_offsets = { 0x12, 0x13, 0x13 } },
+			{ .dt_id = MT6835_MCU_LITTLE_CPU3,
+			  .cal_offsets = { 0x10, 0x11, 0x11 } }
+		},
+		VALID_SENSOR_MAP(1, 1, 1, 1),
+		.offset = 0x100,
+		.mode = LVTS_MSR_FILTERED_MODE,
+	},
+};
+
+static const struct lvts_ctrl_data mt6835_lvts_ap_data_ctrl[] = {
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6835_AP_GPU0,
+			  .cal_offsets = { 0x16, 0x17, 0x17 } },
+			{ .dt_id = MT6835_AP_GPU1,
+			  .cal_offsets = { 0x14, 0x15, 0x15 } }
+		},
+		VALID_SENSOR_MAP(1, 1, 0, 0),
+		.offset = 0x0,
+	},
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6835_AP_SOC0,
+			  .cal_offsets = { 0x1a, 0x1b, 0x1b } },
+			{ .dt_id = MT6835_AP_SOC1,
+			  .cal_offsets = { 0x18, 0x19, 0x19 } },
+			{ .dt_id = MT6835_AP_SOC2,
+			  .cal_offsets = { 0x1e, 0x1f, 0x1f } },
+			{ .dt_id = MT6835_AP_SOC3,
+			  .cal_offsets = { 0x1c, 0x1d, 0x1d } }
+		},
+		VALID_SENSOR_MAP(1, 1, 1, 1),
+		.offset = 0x100,
+	},
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6835_AP_MD0,
+			  .cal_offsets = { 0x22, 0x23, 0x23 } },
+			{ .dt_id = MT6835_AP_MD1,
+			  .cal_offsets = { 0x20, 0x21, 0x21 } },
+			{ .dt_id = MT6835_AP_MD2,
+			  .cal_offsets = { 0x26, 0x27, 0x27 } },
+			{ .dt_id = MT6835_AP_MD3,
+			  .cal_offsets = { 0x24, 0x25, 0x25 } }
+		},
+		VALID_SENSOR_MAP(1, 1, 1, 1),
+		.offset = 0x200,
+	},
+};
+
 static const struct lvts_ctrl_data mt8192_lvts_mcu_data_ctrl[] = {
 	{
 		.lvts_sensor = {
@@ -1804,6 +1887,34 @@ static const struct lvts_data mt8188_lvts_ap_data = {
 	.def_calibration = 35000,
 };
 
+static const struct lvts_data mt6835_lvts_mcu_data = {
+	.lvts_ctrl	= mt6835_lvts_mcu_data_ctrl,
+	.conn_cmd	= default_conn_cmds,
+	.init_cmd	= default_init_cmds,
+	.num_lvts_ctrl	= ARRAY_SIZE(mt6835_lvts_mcu_data_ctrl),
+	.num_conn_cmd	= ARRAY_SIZE(default_conn_cmds),
+	.num_init_cmd	= ARRAY_SIZE(default_init_cmds),
+	.temp_factor	= LVTS_COEFF_A_MT8195,
+	.temp_offset	= LVTS_COEFF_B_MT8195,
+	.gt_calib_bit_offset = 24,
+	.def_calibration = 35000,
+	.calib_mask	= GENMASK(15, 0),
+};
+
+static const struct lvts_data mt6835_lvts_ap_data = {
+	.lvts_ctrl	= mt6835_lvts_ap_data_ctrl,
+	.conn_cmd	= default_conn_cmds,
+	.init_cmd	= default_init_cmds,
+	.num_lvts_ctrl	= ARRAY_SIZE(mt6835_lvts_ap_data_ctrl),
+	.num_conn_cmd	= ARRAY_SIZE(default_conn_cmds),
+	.num_init_cmd	= ARRAY_SIZE(default_init_cmds),
+	.temp_factor	= LVTS_COEFF_A_MT8195,
+	.temp_offset	= LVTS_COEFF_B_MT8195,
+	.gt_calib_bit_offset = 24,
+	.def_calibration = 35000,
+	.calib_mask	= GENMASK(15, 0),
+};
+
 static const struct lvts_data mt8192_lvts_mcu_data = {
 	.lvts_ctrl	= mt8192_lvts_mcu_data_ctrl,
 	.conn_cmd	= default_conn_cmds,
@@ -1861,6 +1972,8 @@ static const struct of_device_id lvts_of_match[] = {
 	{ .compatible = "mediatek,mt8186-lvts", .data = &mt8186_lvts_data },
 	{ .compatible = "mediatek,mt8188-lvts-mcu", .data = &mt8188_lvts_mcu_data },
 	{ .compatible = "mediatek,mt8188-lvts-ap", .data = &mt8188_lvts_ap_data },
+	{ .compatible = "mediatek,mt6835-lvts-mcu", .data = &mt6835_lvts_mcu_data },
+	{ .compatible = "mediatek,mt6835-lvts-ap", .data = &mt6835_lvts_ap_data },
 	{ .compatible = "mediatek,mt8192-lvts-mcu", .data = &mt8192_lvts_mcu_data },
 	{ .compatible = "mediatek,mt8192-lvts-ap", .data = &mt8192_lvts_ap_data },
 	{ .compatible = "mediatek,mt8195-lvts-mcu", .data = &mt8195_lvts_mcu_data },
