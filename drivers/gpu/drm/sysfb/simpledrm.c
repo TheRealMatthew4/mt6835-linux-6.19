@@ -3,6 +3,7 @@
 #include <linux/aperture.h>
 #include <linux/clk.h>
 #include <linux/minmax.h>
+#include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_clk.h>
 #include <linux/of_reserved_mem.h>
@@ -795,8 +796,11 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
 	/* Connector */
 
 	connector = &sdev->connector;
+	/* vegas: the boot framebuffer is the built-in DSI panel; name it DSI-1
+	 * like the vendor kernel so userspace output names stay the same. */
 	ret = drm_connector_init(dev, connector, &simpledrm_connector_funcs,
-				 DRM_MODE_CONNECTOR_Unknown);
+				 of_machine_is_compatible("motorola,vegas") ?
+				 DRM_MODE_CONNECTOR_DSI : DRM_MODE_CONNECTOR_Unknown);
 	if (ret)
 		return ERR_PTR(ret);
 	drm_connector_helper_add(connector, &simpledrm_connector_helper_funcs);

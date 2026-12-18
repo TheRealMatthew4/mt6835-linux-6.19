@@ -57,3 +57,13 @@ config DRM_MEDIATEK_HDMI_V2
 	  This driver can also be built as a module. If so, the HDMIv2
 	  module will be called "mtk_hdmi_v2", and the DDCv2 module
 	  will be called "mtk_hdmi_ddc_v2".
+
+config DRM_MT6835_OVL_KMS
+	bool "MT6835 display scanout takeover (adopts bootloader pipeline)"
+	depends on DRM && (ARCH_MEDIATEK || COMPILE_TEST) && OF
+	select DRM_CLIENT_SELECTION
+	select DRM_GEM_DMA_HELPER
+	select DRM_KMS_HELPER
+	help
+	  KMS driver for the MT6835 display pipeline that adopts the state left
+	  by the bootloader and provides page flipping and vsync.
