@@ -27,6 +27,8 @@
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
 #include <linux/of_fdt.h>
+#include <linux/of_reserved_mem.h>
+#include <linux/libfdt.h>
 #include <linux/efi.h>
 #include <linux/psci.h>
 #include <linux/sched/task.h>
@@ -331,6 +333,9 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	arm64_memblock_init();
 
+	/* Mark lk's live framebuffer no-map before paging_init so simpledrm memremap succeeds */
+	memblock_mark_nomap(0xfdf91000, 0x0206e000);
+
 	paging_init();
 
 	acpi_table_upgrade();
@@ -338,8 +343,16 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	/* Parse the ACPI tables for possible boot-time configuration */
 	acpi_boot_table_init();
 
-	if (acpi_disabled)
+	if (acpi_disabled) {
+		extern const char __vegas_builtin_dtb_start[];
+		if (fdt_check_header(__vegas_builtin_dtb_start) == 0) {
+			of_reserved_mem_reset();
+			initial_boot_params = (void *)__vegas_builtin_dtb_start;
+			pr_info("vegas: switched FDT to built-in mainline DTB (%u bytes)\n",
+				fdt_totalsize(initial_boot_params));
+		}
 		unflatten_device_tree();
+	}
 
 	bootmem_init();
 
