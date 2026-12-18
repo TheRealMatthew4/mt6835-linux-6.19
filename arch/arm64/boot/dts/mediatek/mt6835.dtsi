@@ -26,6 +26,17 @@
 	#address-cells = <2>;
 	#size-cells = <2>;
 
+	/*
+	 * CPU DVFS: MCUPM firmware runs the CPU clocks; Linux picks levels through
+	 * its CSRAM tables (upstream driver: drivers/cpufreq/mediatek-cpufreq-hw.c).
+	 * Same layout and addresses as the stock DT and mainline MT8195.
+	 */
+	performance: performance-controller@11bc10 {
+		compatible = "mediatek,cpufreq-hw";
+		reg = <0 0x0011bc10 0 0x120>, <0 0x0011bd30 0 0x120>;
+		#performance-domain-cells = <1>;
+	};
+
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -66,6 +77,7 @@
 			cpu-idle-states = <&cpu_off_l &cluster_off_l>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <383>;
+			performance-domains = <&performance 0>;
 		};
 
 		cpu1: cpu@100 {
@@ -75,6 +87,7 @@
 			cpu-idle-states = <&cpu_off_l &cluster_off_l>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <383>;
+			performance-domains = <&performance 0>;
 		};
 
 		cpu2: cpu@200 {
@@ -84,6 +97,7 @@
 			cpu-idle-states = <&cpu_off_l &cluster_off_l>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <383>;
+			performance-domains = <&performance 0>;
 		};
 
 		cpu3: cpu@300 {
@@ -93,6 +107,7 @@
 			cpu-idle-states = <&cpu_off_l &cluster_off_l>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <383>;
+			performance-domains = <&performance 0>;
 		};
 
 		cpu4: cpu@400 {
@@ -102,6 +117,7 @@
 			cpu-idle-states = <&cpu_off_l &cluster_off_l>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <383>;
+			performance-domains = <&performance 0>;
 		};
 
 		cpu5: cpu@500 {
@@ -111,6 +127,7 @@
 			cpu-idle-states = <&cpu_off_l &cluster_off_l>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <383>;
+			performance-domains = <&performance 0>;
 		};
 
 		cpu6: cpu@600 {
@@ -120,6 +137,7 @@
 			cpu-idle-states = <&cpu_off_b &cluster_off_b>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <1024>;
+			performance-domains = <&performance 1>;
 		};
 
 		cpu7: cpu@700 {
@@ -129,6 +147,7 @@
 			cpu-idle-states = <&cpu_off_b &cluster_off_b>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <1024>;
+			performance-domains = <&performance 1>;
 		};
 		/* From the stock device tree: CPU off and cluster off only. The deeper
 		 * system-level states need MediaTek's low-power driver. */
