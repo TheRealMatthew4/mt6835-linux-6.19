@@ -13,6 +13,7 @@
 #include <linux/mfd/mt6357/registers.h>
 #include <linux/mfd/mt6358/registers.h>
 #include <linux/mfd/mt6359/registers.h>
+#include <linux/mfd/mt6377/registers.h>
 #include <linux/mfd/mt6397/core.h>
 #include <linux/mfd/mt6397/registers.h>
 #include <linux/module.h>
@@ -28,6 +29,10 @@
 #define MTK_PMIC_MT6331_RST_DU_MASK	GENMASK(13, 12)
 #define MTK_PMIC_MT6331_PWRKEY_RST	BIT(9)
 #define MTK_PMIC_MT6331_HOMEKEY_RST	BIT(8)
+
+#define MTK_PMIC_MT6377_RST_DU_MASK	GENMASK(7, 6)
+#define MTK_PMIC_MT6377_PWRKEY_RST	BIT(5)
+#define MTK_PMIC_MT6377_HOMEKEY_RST	BIT(4)
 
 #define MTK_PMIC_PWRKEY_INDEX	0
 #define MTK_PMIC_HOMEKEY_INDEX	1
@@ -131,6 +136,20 @@ static const struct mtk_pmic_regs mt6359_regs = {
 				   MTK_PMIC_HOMEKEY_RST),
 	.pmic_rst_reg = MT6359_TOP_RST_MISC,
 	.rst_lprst_mask = MTK_PMIC_RST_DU_MASK,
+	.key_release_irq = true,
+};
+
+static const struct mtk_pmic_regs mt6377_regs = {
+	.keys_regs[MTK_PMIC_PWRKEY_INDEX] =
+		MTK_PMIC_KEYS_REGS(MT6377_TOPSTATUS,
+				   0x2, MT6377_PSC_TOP_INT_CON0, 0x0,
+				   MTK_PMIC_MT6377_PWRKEY_RST),
+	.keys_regs[MTK_PMIC_HOMEKEY_INDEX] =
+		MTK_PMIC_KEYS_REGS(MT6377_TOPSTATUS,
+				   0x8, MT6377_PSC_TOP_INT_CON0, 0x1,
+				   MTK_PMIC_MT6377_HOMEKEY_RST),
+	.pmic_rst_reg = MT6377_STRUP_CON12,
+	.rst_lprst_mask = MTK_PMIC_MT6377_RST_DU_MASK,
 	.key_release_irq = true,
 };
 
@@ -317,6 +336,9 @@ static const struct of_device_id of_mtk_pmic_keys_match_tbl[] = {
 		.compatible = "mediatek,mt6359-keys",
 		.data = &mt6359_regs,
 	}, {
+		.compatible = "mediatek,mt6377-keys",
+		.data = &mt6377_regs,
+	}, {
 		/* sentinel */
 	}
 };
@@ -341,7 +363,11 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	keys->dev = &pdev->dev;
-	keys->regmap = pmic_chip->regmap;
+	keys->regmap = dev_get_regmap(pdev->dev.parent, NULL);
+	if (!keys->regmap && pmic_chip)
+		keys->regmap = pmic_chip->regmap;
+	if (!keys->regmap)
+		return -ENODEV;
 	mtk_pmic_regs = of_id->data;
 
 	keys->input_dev = input_dev = devm_input_allocate_device(keys->dev);

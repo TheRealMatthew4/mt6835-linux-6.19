@@ -2177,4 +2177,11 @@ config RTC_DRV_HID_SENSOR_TIME
 	  If this driver is compiled as a module, it will be named
 	  rtc-hid-sensor-time.
 
+config RTC_DRV_MT6377
+	tristate "MediaTek MT6377 SPMI PMIC RTC"
+	depends on MFD_MT6377_SPMI || COMPILE_TEST
+	help
+	  Say yes here to support the real-time clock on MediaTek MT6377
+	  SPMI PMICs.
+
 endif # RTC_CLASS

@@ -1859,4 +1859,11 @@ config REGULATOR_QCOM_LABIBB
 	  boost regulator and IBB can be used as a negative boost regulator
 	  for LCD display panel.
 
+config REGULATOR_MT6377
+	tristate "MediaTek MT6377 PMIC regulators"
+	depends on MFD_MT6377_SPMI || COMPILE_TEST
+	help
+	  Say yes here to support the buck and LDO voltage regulators on
+	  MediaTek MT6377 SPMI PMICs.
+
 endif
