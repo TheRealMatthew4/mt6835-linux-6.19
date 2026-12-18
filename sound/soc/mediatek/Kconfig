@@ -293,6 +293,7 @@ config SND_SOC_MT6835_VEGAS
 	depends on SND_SOC_MT8192
 	select SND_SOC_AW88395
 	select SND_SOC_MT6377
+	select SND_SOC_AW88166
 	help
 	  Sound card for the Motorola moto g power 2026: MT6835 AFE (driven by
 	  the MT8192 AFE driver) with Awinic AW88394/AW88395 speaker amplifiers.
