@@ -7,6 +7,9 @@
  */
 
 #include <linux/acpi.h>
+#include <linux/unaligned.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
 #include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/stddef.h>
@@ -280,6 +283,44 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
+/*
+ * vegas: the bootloader (LK) reports the boot mode in its own device tree
+ * (/chosen "atag,boot": u32 size, tag, bootmode, boottype; little endian).
+ * We swap that tree for the built-in one, so keep the mode and expose it
+ * as /sys/kernel/vegas_bootmode (8/9 = power-off charging, 0 = normal).
+ */
+static int vegas_lk_bootmode = -1;
+
+static void __init vegas_save_lk_bootmode(const void *fdt)
+{
+	const u8 *p;
+	int node, len;
+
+	if (!fdt || fdt_check_header(fdt))
+		return;
+	node = fdt_path_offset(fdt, "/chosen");
+	if (node < 0)
+		return;
+	p = fdt_getprop(fdt, node, "atag,boot", &len);
+	if (!p || len < 12)
+		return;
+	vegas_lk_bootmode = get_unaligned_le32(p + 8);
+	pr_info("vegas: bootloader boot mode %d\n", vegas_lk_bootmode);
+}
+
+static ssize_t vegas_bootmode_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", vegas_lk_bootmode);
+}
+
+static struct kobj_attribute vegas_bootmode_attr = __ATTR(vegas_bootmode, 0444, vegas_bootmode_show, NULL);
+
+static int __init vegas_bootmode_sysfs(void)
+{
+	return sysfs_create_file(kernel_kobj, &vegas_bootmode_attr.attr);
+}
+late_initcall(vegas_bootmode_sysfs);
+
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
 	setup_initial_init_mm(_text, _etext, _edata, _end);
@@ -345,6 +386,8 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	if (acpi_disabled) {
 		extern const char __vegas_builtin_dtb_start[];
+
+		vegas_save_lk_bootmode(initial_boot_params);
 		if (fdt_check_header(__vegas_builtin_dtb_start) == 0) {
 			of_reserved_mem_reset();
 			initial_boot_params = (void *)__vegas_builtin_dtb_start;
