@@ -4,6 +4,7 @@
  * Author: Chuan-Wen Chen <chuan-wen.chen@mediatek.com>
  */
 
+#include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -2044,6 +2045,41 @@ static const struct mtk_pll_data apmixed_plls[] = {
 		IMGPLL_CON1, 0, 22/*pcw*/),
 };
 
+/*
+ * GPU clock: mfg_pll_sel feeds the GPU from mfgpll. Re-tuning the PLL while the GPU
+ * runs from it glitches the clock (GPU faults on DVFS under load), so park the mux
+ * on mfg_ref_sel_ck (parent 0) for the duration of a rate change, as MT8183/8192 do.
+ */
+static int clk_mt6835_reg_mfg_mux_notifier(struct device *dev, struct clk *clk)
+{
+	struct mtk_mux_nb *mfg_mux_nb;
+	struct clk_hw *ref;
+	int i, ret;
+
+	mfg_mux_nb = devm_kzalloc(dev, sizeof(*mfg_mux_nb), GFP_KERNEL);
+	if (!mfg_mux_nb)
+		return -ENOMEM;
+
+	for (i = 0; i < ARRAY_SIZE(top_muxes); i++)
+		if (top_muxes[i].id == CLK_TOP_MFG_PLL_SEL)
+			break;
+	if (i == ARRAY_SIZE(top_muxes))
+		return -EINVAL;
+
+	/* the bypass parent must be running for a glitch-free switch */
+	ref = clk_hw_get_parent_by_index(__clk_get_hw(clk), 0);
+	if (ref) {
+		ret = clk_prepare_enable(ref->clk);
+		if (ret)
+			return ret;
+	}
+
+	mfg_mux_nb->ops = top_muxes[i].ops;
+	mfg_mux_nb->bypass_index = 0; /* mfg_ref_sel_ck */
+
+	return devm_mtk_clk_mux_notifier_register(dev, clk, mfg_mux_nb);
+}
+
 static const struct mtk_clk_desc topck_desc = {
 	.factor_clks = top_divs,
 	.num_factor_clks = ARRAY_SIZE(top_divs),
@@ -2052,6 +2088,8 @@ static const struct mtk_clk_desc topck_desc = {
 	.composite_clks = top_composites,
 	.num_composite_clks = ARRAY_SIZE(top_composites),
 	.clk_lock = &mt6835_clk_lock,
+	.clk_notifier_func = clk_mt6835_reg_mfg_mux_notifier,
+	.mfg_clk_idx = CLK_TOP_MFG_PLL_SEL,
 };
 
 static const struct mtk_clk_desc vlp_ck_desc = {
