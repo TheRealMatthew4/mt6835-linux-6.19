@@ -420,7 +420,7 @@
 				regulator-name = "mt6377_vsram_others";
 				/* GPU SRAM rail (vendor: _vsram-supply); bootloader leaves 750 mV */
 				regulator-min-microvolt = <750000>;
-				regulator-max-microvolt = <1000000>;
+				regulator-max-microvolt = <1050000>;	/* user-approved overclock ceiling 1.05 V */
 				regulator-ramp-delay = <6250>;	/* wait for the rail before the GPU clock rises */
 				regulator-always-on;
 				regulator-boot-on;
@@ -737,7 +737,7 @@
 				regulator-name = "3_vbuck3";
 				/* GPU core rail (VGPU): vendor range + overclock headroom, hard cap 1.0 V */
 				regulator-min-microvolt = <650000>;
-				regulator-max-microvolt = <1000000>;
+				regulator-max-microvolt = <1050000>;	/* user-approved overclock ceiling 1.05 V */
 				regulator-enable-ramp-delay = <256>;
 				regulator-ramp-delay = <6250>;	/* 6.25 mV/us, conservative: 675->1000 mV waits ~52 us */
 				regulator-allowed-modes = <0 1 2>;
