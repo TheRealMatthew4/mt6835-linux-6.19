@@ -320,10 +320,13 @@ static int mtk_adda_pad_top_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
+		/* MT6835 also needs AUD_PAD_TOP_CLOCK_EN (bit 7) */
 		if (afe_priv->mtkaif_protocol == MTKAIF_PROTOCOL_2_CLK_P2)
-			regmap_write(afe->regmap, AFE_AUD_PAD_TOP, 0x38);
+			regmap_write(afe->regmap, AFE_AUD_PAD_TOP,
+				     afe_priv->is_mt6835 ? 0xb8 : 0x38);
 		else
-			regmap_write(afe->regmap, AFE_AUD_PAD_TOP, 0x30);
+			regmap_write(afe->regmap, AFE_AUD_PAD_TOP,
+				     afe_priv->is_mt6835 ? 0xb0 : 0x30);
 		break;
 	default:
 		break;
@@ -350,6 +353,15 @@ static int mtk_adda_mtkaif_cfg_event(struct snd_soc_dapm_widget *w,
 				     0x00010000);
 			regmap_write(afe->regmap, AFE_ADDA6_MTKAIF_CFG0,
 				     0x00010000);
+			if (afe_priv->is_mt6835) {
+				/* vendor mt6835: sample the ADC data on the inverted clock */
+				regmap_update_bits(afe->regmap, AFE_ADDA_MTKAIF_CFG0,
+						   MTKAIF_RXIF_CLKINV_ADC_MASK_SFT,
+						   0x1 << MTKAIF_RXIF_CLKINV_ADC_SFT);
+				regmap_update_bits(afe->regmap, AFE_ADDA6_MTKAIF_CFG0,
+						   MTKAIF_RXIF_CLKINV_ADC_MASK_SFT,
+						   0x1 << MTKAIF_RXIF_CLKINV_ADC_SFT);
+			}
 
 			if (snd_soc_dapm_widget_name_cmp(w, "ADDA_MTKAIF_CFG") == 0 &&
 			    (afe_priv->mtkaif_chosen_phase[0] < 0 ||

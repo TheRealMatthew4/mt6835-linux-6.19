@@ -137,6 +137,9 @@ static const struct mfd_cell mt6377_devs[] = {
 		.name = "mt6377-auxadc",
 		.of_compatible = "mediatek,mt6377-auxadc",
 	}, {
+		.name = "mt6377-sound",
+		.of_compatible = "mediatek,mt6377-sound",
+	}, {
 		.name = "mt6377-gauge",
 		.of_compatible = "mediatek,mt6377-gauge",
 		.num_resources = ARRAY_SIZE(mt6377_gauge_resources),
@@ -341,7 +344,7 @@ static int mt6377_irq_init(struct mt6377_spmi_core *core)
 static const struct regmap_config mt6377_spmi_regmap_config = {
 	.reg_bits = 16,
 	.val_bits = 8,
-	.max_register = 0x2600,
+	.max_register = 0x26ff,	/* audio codec, ZCD and accdet go up to 0x26d1 */
 	.max_raw_read = 4,
 	.max_raw_write = 4,
 	.fast_io = true,
