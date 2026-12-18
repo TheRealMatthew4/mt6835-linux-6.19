@@ -34,6 +34,12 @@ static struct reserved_mem *reserved_mem __refdata = reserved_mem_array;
 static int total_reserved_mem_cnt = MAX_RESERVED_REGIONS;
 static int reserved_mem_count;
 
+void __init of_reserved_mem_reset(void)
+{
+	reserved_mem_count = 0;
+	total_reserved_mem_cnt = MAX_RESERVED_REGIONS;
+}
+
 static int __init early_init_dt_alloc_reserved_memory_arch(phys_addr_t size,
 	phys_addr_t align, phys_addr_t start, phys_addr_t end, bool nomap,
 	phys_addr_t *res_base)
