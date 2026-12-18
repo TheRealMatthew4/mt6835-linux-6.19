@@ -2049,15 +2049,45 @@ static const struct mtk_pll_data apmixed_plls[] = {
  * GPU clock: mfg_pll_sel feeds the GPU from mfgpll. Re-tuning the PLL while the GPU
  * runs from it glitches the clock (GPU faults on DVFS under load), so park the mux
  * on mfg_ref_sel_ck (parent 0) for the duration of a rate change, as MT8183/8192 do.
+ *
+ * Unlike the generic mtk_clk_mux_notifier, restore the parent the clock framework
+ * has on record instead of one read back at PRE_RATE_CHANGE: if PRE arrives twice
+ * the generic version saves the bypass parent and leaves the GPU stuck at 364 MHz.
  */
+struct mt6835_mfg_nb {
+	struct notifier_block nb;
+	const struct clk_ops *ops;
+};
+
+static int mt6835_mfg_mux_cb(struct notifier_block *nb, unsigned long event, void *_data)
+{
+	struct mt6835_mfg_nb *mnb = container_of(nb, struct mt6835_mfg_nb, nb);
+	struct clk_notifier_data *data = _data;
+	struct clk_hw *hw = __clk_get_hw(data->clk);
+	int idx, ret = 0;
+
+	switch (event) {
+	case PRE_RATE_CHANGE:
+		ret = mnb->ops->set_parent(hw, 0);	/* mfg_ref_sel_ck */
+		break;
+	case POST_RATE_CHANGE:
+	case ABORT_RATE_CHANGE:
+		idx = clk_hw_get_parent_index(hw);
+		if (idx >= 0)
+			ret = mnb->ops->set_parent(hw, idx);
+		break;
+	}
+	return notifier_from_errno(ret);
+}
+
 static int clk_mt6835_reg_mfg_mux_notifier(struct device *dev, struct clk *clk)
 {
-	struct mtk_mux_nb *mfg_mux_nb;
+	struct mt6835_mfg_nb *mnb;
 	struct clk_hw *ref;
 	int i, ret;
 
-	mfg_mux_nb = devm_kzalloc(dev, sizeof(*mfg_mux_nb), GFP_KERNEL);
-	if (!mfg_mux_nb)
+	mnb = devm_kzalloc(dev, sizeof(*mnb), GFP_KERNEL);
+	if (!mnb)
 		return -ENOMEM;
 
 	for (i = 0; i < ARRAY_SIZE(top_muxes); i++)
@@ -2074,10 +2104,9 @@ static int clk_mt6835_reg_mfg_mux_notifier(struct device *dev, struct clk *clk)
 			return ret;
 	}
 
-	mfg_mux_nb->ops = top_muxes[i].ops;
-	mfg_mux_nb->bypass_index = 0; /* mfg_ref_sel_ck */
-
-	return devm_mtk_clk_mux_notifier_register(dev, clk, mfg_mux_nb);
+	mnb->ops = top_muxes[i].ops;
+	mnb->nb.notifier_call = mt6835_mfg_mux_cb;
+	return devm_clk_notifier_register(dev, clk, &mnb->nb);
 }
 
 static const struct mtk_clk_desc topck_desc = {
