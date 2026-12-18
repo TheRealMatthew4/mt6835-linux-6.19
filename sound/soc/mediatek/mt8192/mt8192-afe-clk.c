@@ -24,6 +24,7 @@ static const char *aud_clks[CLK_NUM] = {
 	[CLK_NLE] = "aud_nle",
 	[CLK_INFRA_SYS_AUDIO] = "aud_infra_clk",
 	[CLK_INFRA_AUDIO_26M] = "aud_infra_26m_clk",
+	[CLK_PERI_AUDIO_INTBUS] = "aud_intbus_ck_peri",
 	[CLK_MUX_AUDIO] = "top_mux_audio",
 	[CLK_MUX_AUDIOINTBUS] = "top_mux_audio_int",
 	[CLK_TOP_MAINPLL_D4_D4] = "top_mainpll_d4_d4",
@@ -220,6 +221,13 @@ int mt8192_afe_enable_clock(struct mtk_base_afe *afe)
 		goto EXIT;
 	}
 
+	ret = clk_prepare_enable(afe_priv->clk[CLK_PERI_AUDIO_INTBUS]);
+	if (ret) {
+		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
+			__func__, aud_clks[CLK_PERI_AUDIO_INTBUS], ret);
+		goto EXIT;
+	}
+
 	ret = clk_prepare_enable(afe_priv->clk[CLK_MUX_AUDIO]);
 	if (ret) {
 		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
@@ -278,6 +286,7 @@ void mt8192_afe_disable_clock(struct mtk_base_afe *afe)
 	mt8192_set_audio_int_bus_parent(afe, CLK_CLK26M);
 	clk_disable_unprepare(afe_priv->clk[CLK_MUX_AUDIOINTBUS]);
 	clk_disable_unprepare(afe_priv->clk[CLK_MUX_AUDIO]);
+	clk_disable_unprepare(afe_priv->clk[CLK_PERI_AUDIO_INTBUS]);
 	clk_disable_unprepare(afe_priv->clk[CLK_INFRA_AUDIO_26M]);
 	clk_disable_unprepare(afe_priv->clk[CLK_INFRA_SYS_AUDIO]);
 }

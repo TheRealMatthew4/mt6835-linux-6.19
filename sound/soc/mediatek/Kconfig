@@ -287,6 +287,15 @@ config SND_SOC_MT8192
 	  Select Y if you have such device.
 	  If unsure select "N".
 
+config SND_SOC_MT6835_VEGAS
+	tristate "ASoC driver for the moto g power 2026 (MT6835, vegas)"
+	depends on I2C
+	depends on SND_SOC_MT8192
+	select SND_SOC_AW88395
+	help
+	  Sound card for the Motorola moto g power 2026: MT6835 AFE (driven by
+	  the MT8192 AFE driver) with Awinic AW88394/AW88395 speaker amplifiers.
+
 config SND_SOC_MT8192_MT6359_RT1015_RT5682
 	tristate "ASoC Audio driver for MT8192 with MT6359 RT1015 RT5682 codec"
 	depends on I2C && GPIOLIB

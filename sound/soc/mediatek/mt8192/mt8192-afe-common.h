@@ -134,6 +134,7 @@ struct mt8192_afe_private {
 	struct regmap *infracfg;
 	int stf_positive_gain_db;
 	int pm_runtime_bypass_reg_ctl;
+	bool is_mt6835;		/* same AFE registers, different SoC glue */
 
 	/* dai */
 	bool dai_on[MT8192_DAI_NUM];

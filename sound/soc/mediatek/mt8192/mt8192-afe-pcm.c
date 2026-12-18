@@ -2001,6 +2001,23 @@ static const struct regmap_config mt8192_afe_regmap_config = {
 	.cache_type = REGCACHE_FLAT,
 };
 
+/*
+ * MT6835: same AFE registers as MT8192, but memif enables moved to AFE_AGENT_ON
+ * (same bit numbers) and the register file extends to AFE_AGENT_ON_CLR.
+ */
+#define MT6835_AFE_AGENT_ON		0x1b00
+#define MT6835_AFE_MAX_REGISTER		0x1b08
+
+static const struct regmap_config mt6835_afe_regmap_config = {
+	.reg_bits = 32,
+	.reg_stride = 4,
+	.val_bits = 32,
+	.volatile_reg = mt8192_is_volatile_reg,
+	.max_register = MT6835_AFE_MAX_REGISTER,
+	.num_reg_defaults_raw = MT6835_AFE_MAX_REGISTER,
+	.cache_type = REGCACHE_FLAT,
+};
+
 static irqreturn_t mt8192_afe_irq_handler(int irq_id, void *dev)
 {
 	struct mtk_base_afe *afe = dev;
@@ -2106,9 +2123,10 @@ static int mt8192_afe_runtime_resume(struct device *dev)
 	regcache_cache_only(afe->regmap, false);
 	regcache_sync(afe->regmap);
 
-	/* enable audio sys DCM for power saving */
-	regmap_update_bits(afe_priv->infracfg,
-			   PERI_BUS_DCM_CTRL, 0x1 << 29, 0x1 << 29);
+	/* enable audio sys DCM for power saving (the infracfg bit is MT8192-only) */
+	if (!afe_priv->is_mt6835)
+		regmap_update_bits(afe_priv->infracfg,
+				   PERI_BUS_DCM_CTRL, 0x1 << 29, 0x1 << 29);
 	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, 0x1 << 29, 0x1 << 29);
 
 	/* force cpu use 8_24 format when writing 32bit data */
@@ -2179,6 +2197,8 @@ static int mt8192_afe_pcm_dev_probe(struct platform_device *pdev)
 	afe_priv = afe->platform_priv;
 
 	afe->dev = dev;
+	afe_priv->is_mt6835 = of_device_is_compatible(dev->of_node, "mediatek,mt6835-audio");
+	dev_info(dev, "mt6835 mode %d\n", afe_priv->is_mt6835);
 
 	ret = of_reserved_mem_device_init(dev);
 	if (ret) {
@@ -2194,7 +2214,8 @@ static int mt8192_afe_pcm_dev_probe(struct platform_device *pdev)
 	}
 
 	/* reset controller to reset audio regs before regmap cache */
-	rstc = devm_reset_control_get_exclusive(dev, "audiosys");
+	/* MT6835 has no audiosys reset line in TOPRGU: optional */
+	rstc = devm_reset_control_get_optional_exclusive(dev, "audiosys");
 	if (IS_ERR(rstc))
 		return dev_err_probe(dev, PTR_ERR(rstc), "could not get audiosys reset\n");
 
@@ -2212,7 +2233,8 @@ static int mt8192_afe_pcm_dev_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(afe->regmap),
 				     "could not get regmap from parent");
 
-	ret = regmap_attach_dev(dev, afe->regmap, &mt8192_afe_regmap_config);
+	ret = regmap_attach_dev(dev, afe->regmap, afe_priv->is_mt6835 ?
+				&mt6835_afe_regmap_config : &mt8192_afe_regmap_config);
 	if (ret)
 		return dev_err_probe(dev, ret, "regmap_attach_dev fail\n");
 
@@ -2220,7 +2242,8 @@ static int mt8192_afe_pcm_dev_probe(struct platform_device *pdev)
 	afe_priv->pm_runtime_bypass_reg_ctl = true;
 	pm_runtime_get_sync(dev);
 
-	ret = regmap_reinit_cache(afe->regmap, &mt8192_afe_regmap_config);
+	ret = regmap_reinit_cache(afe->regmap, afe_priv->is_mt6835 ?
+				  &mt6835_afe_regmap_config : &mt8192_afe_regmap_config);
 	if (ret)
 		return dev_err_probe(dev, ret, "regmap_reinit_cache fail\n");
 
@@ -2237,8 +2260,22 @@ static int mt8192_afe_pcm_dev_probe(struct platform_device *pdev)
 	if (!afe->memif)
 		return -ENOMEM;
 
+	if (afe_priv->is_mt6835) {
+		struct mtk_base_memif_data *d6835;
+
+		d6835 = devm_kmemdup(dev, memif_data, sizeof(memif_data), GFP_KERNEL);
+		if (!d6835)
+			return -ENOMEM;
+		for (i = 0; i < afe->memif_size; i++)
+			if (d6835[i].enable_reg == AFE_DAC_CON0)
+				d6835[i].enable_reg = MT6835_AFE_AGENT_ON;
+		for (i = 0; i < afe->memif_size; i++)
+			afe->memif[i].data = &d6835[i];
+	}
+
 	for (i = 0; i < afe->memif_size; i++) {
-		afe->memif[i].data = &memif_data[i];
+		if (!afe_priv->is_mt6835)
+			afe->memif[i].data = &memif_data[i];
 		afe->memif[i].irq_usage = memif_irq_usage[i];
 		afe->memif[i].const_irq = 1;
 	}
@@ -2315,6 +2352,7 @@ static void mt8192_afe_pcm_dev_remove(struct platform_device *pdev)
 
 static const struct of_device_id mt8192_afe_pcm_dt_match[] = {
 	{ .compatible = "mediatek,mt8192-audio", },
+	{ .compatible = "mediatek,mt6835-audio", },
 	{},
 };
 MODULE_DEVICE_TABLE(of, mt8192_afe_pcm_dt_match);
