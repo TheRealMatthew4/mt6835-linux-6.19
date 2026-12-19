@@ -226,6 +226,30 @@
 		};
 	};
 
+	/* I2S3 to the speaker amps: BCK, LRCK, DO (vendor aud_gpio_i2s3_on) */
+	aud_i2s3_pins: aud-i2s3-pins {
+		pins-i2s {
+			pinmux = <PINMUX_GPIO44__FUNC_I2S3_BCK>,
+				 <PINMUX_GPIO45__FUNC_I2S3_LRCK>,
+				 <PINMUX_GPIO46__FUNC_I2S3_DO>;
+			input-schmitt-enable;
+			bias-disable;
+		};
+	};
+
+	/* MTKAIF link to the MT6377 codec (vendor aud_*_mosi_on / aud_dat_miso*_on) */
+	aud_mtkaif_pins: aud-mtkaif-pins {
+		pins-mtkaif {
+			pinmux = <PINMUX_GPIO161__FUNC_AUD_CLK_MOSI>,
+				 <PINMUX_GPIO163__FUNC_AUD_DAT_MOSI0>,
+				 <PINMUX_GPIO164__FUNC_AUD_DAT_MOSI1>,
+				 <PINMUX_GPIO168__FUNC_AUD_DAT_MISO0>,
+				 <PINMUX_GPIO169__FUNC_AUD_DAT_MISO1>;
+			input-schmitt-enable;
+			bias-disable;
+		};
+	};
+
 	i2c6_pins: i2c6-pins {
 		pins-bus {
 			pinmux = <PINMUX_GPIO139__FUNC_SCL6>,
@@ -471,6 +495,15 @@
 				regulator-allow-set-load;
 			};
 
+			/* analog audio supply of the MT6377 codec (vendor: 2.7-2.9 V, always on) */
+			mt6377_vaud28_reg: vaud28 {
+				regulator-compatible = "VAUD28";
+				regulator-name = "mt6377_vaud28";
+				regulator-min-microvolt = <2700000>;
+				regulator-max-microvolt = <2900000>;
+				regulator-always-on;
+			};
+
 			mt6377_vmch_eint_high_reg: vmch-eint-high {
 				regulator-compatible = "VMCH_EINT_HIGH";
 				regulator-name = "mt6377_vmch_eint_high";
@@ -567,6 +600,15 @@
 				regulator-enable-ramp-delay = <200>;
 				regulator-allow-set-load;
 			};
+		};
+
+		/* analog audio: mics, earpiece, headset (vendor mt6377codec) */
+		mt6377_codec: mt6377codec {
+			compatible = "mediatek,mt6377-sound";
+			mediatek,dmic-mode = <0>;
+			mediatek,mic-type = <1 1 1>;	/* ACC (AC-coupled) like stock */
+			reg-vaud28-supply = <&mt6377_vaud28_reg>;
+			#sound-dai-cells = <1>;
 		};
 
 		/* Supplies for the on-SoC Wi-Fi/BT (CONNSYS) and its MT6631 A-die */
@@ -799,8 +841,9 @@
 		reg = <0x6a>;
 		interrupt-parent = <&pio>;
 		interrupts = <3 IRQ_TYPE_EDGE_FALLING>;
-		ti,battery-regulation-voltage = <4400000>;
-		ti,charge-current = <2000000>;
+		/* stock (vendor charger node): CV 4.34 V at 10-45 C, AC charge current 3 A */
+		ti,battery-regulation-voltage = <4340000>;
+		ti,charge-current = <3000000>;
 		ti,termination-current = <256000>;
 		ti,precharge-current = <256000>;
 		ti,minimum-sys-voltage = <3500000>;
@@ -819,6 +862,38 @@
 		compatible = "awinic,aw99703-bl", "ktd,ktd3136";
 		reg = <0x36>;
 		hwen-gpios = <&pio 151 GPIO_ACTIVE_HIGH>;
+	};
+
+	/* Speaker smart amps: AW88394 (chip id 0x2049, AW88395 driver), stock aw883xx_acf.bin */
+	spk_amp_l: audio-codec@34 {
+		compatible = "awinic,aw88395";
+		reg = <0x34>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&pio 170 GPIO_ACTIVE_HIGH>;
+		awinic,audio-channel = <0>;
+		awinic,sync-flag;
+		sound-name-prefix = "Left";
+	};
+
+	spk_amp_r: audio-codec@35 {
+		compatible = "awinic,aw88395";
+		reg = <0x35>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&pio 92 GPIO_ACTIVE_HIGH>;
+		awinic,audio-channel = <1>;
+		awinic,sync-flag;
+		sound-name-prefix = "Right";
+	};
+
+	/* Earpiece smart amp: AW88166 (chip id 0x2066), tuning section 2 (Bypass/Hac/Music) */
+	earpiece_amp: audio-codec@37 {
+		compatible = "awinic,aw88166";
+		reg = <0x37>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&pio 52 GPIO_ACTIVE_LOW>;	/* aw88166 driver: 0 = run */
+		awinic,audio-channel = <2>;
+		awinic,sync-flag;
+		sound-name-prefix = "Earpiece";
 	};
 };
 
@@ -929,18 +1004,36 @@
 };
 
 /*
- * Big-cluster (A76) boost above the firmware table (2400 MHz). Each step passed
- * error-checking stress tests, including clock changes under load and at idle
- * (2026-12-18); 3000 MHz at 900 mV passed 10 minutes on all cores. Boost OPPs are
- * off until boost is enabled (/sys/devices/system/cpu/cpufreq/boost), which the
- * Turbo / Ultra Turbo modes do. Little-cluster overclock is NOT safe (its rail is
- * shared with the CCI and managed by MCUPM): crashed with the cluster idle.
+ * In-kernel big-cluster boost (mediatek-cpufreq-hw boost OPPs) is NOT enabled yet:
+ * schedutil-driven transitions still hang intermittently (TESTS-pending #19). Turbo /
+ * Ultra Turbo pin the big cores at the overclock from userspace (vegas_cpuoc) instead.
+ * Properties to enable it again:
+ *	&performance {
+ *		mediatek,boost-domain = <1>;
+ *		mediatek,boost-opps = <3000000 900000>, <2900000 900000>, <2800000 875000>,
+ *				      <2700000 850000>, <2600000 825000>, <2500000 825000>;
+ *		boost-proc-supply = <&mt6377_vbuck1_reg>;
+ *		boost-sram-supply = <&mt6377_vsram_proc1_reg>;
+ *	};
  */
-&performance {
-	mediatek,boost-domain = <1>;
-	/* each step has margin over its tested minimum, except 3000 (limit at the 900 mV cap) */
-	mediatek,boost-opps = <3000000 900000>, <2900000 900000>, <2800000 875000>,
-			      <2700000 850000>, <2600000 825000>, <2500000 825000>;
-	boost-proc-supply = <&mt6377_vbuck1_reg>;
-	boost-sram-supply = <&mt6377_vsram_proc1_reg>;
+
+&afe {
+	pinctrl-names = "default";
+	pinctrl-0 = <&aud_i2s3_pins>, <&aud_mtkaif_pins>;
+	status = "okay";
+};
+
+/ {
+	sound {
+		compatible = "motorola,vegas-sound";
+		mediatek,platform = <&afe>;
+
+		speaker-codecs {
+			sound-dai = <&spk_amp_l>, <&spk_amp_r>, <&earpiece_amp>;
+		};
+
+		audio-codec {
+			sound-dai = <&mt6377_codec 0>;
+		};
+	};
 };
