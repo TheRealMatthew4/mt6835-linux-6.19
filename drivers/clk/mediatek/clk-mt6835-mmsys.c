@@ -52,6 +52,16 @@ static const struct mtk_gate_regs mm2_cg_regs = {
 		.ops = &mtk_clk_gate_ops_setclr,	\
 	}
 
+#define GATE_MM1_FLAGS(_id, _name, _parent, _shift, _flags) {	\
+		.id = _id,				\
+		.name = _name,				\
+		.parent_name = _parent,			\
+		.regs = &mm1_cg_regs,			\
+		.shift = _shift,			\
+		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = _flags,			\
+	}
+
 #define GATE_MM2(_id, _name, _parent, _shift) {	\
 		.id = _id,				\
 		.name = _name,				\
@@ -154,8 +164,8 @@ static const struct mtk_gate mm_clks[] = {
 			"disp0_ck"/* parent */, 18),
 	GATE_MM1(CLK_MM_DUMMY_MOD_B7, "mm_dummy_mod_b7",
 			"disp0_ck"/* parent */, 19),
-	GATE_MM1(CLK_MM_SMI_IOMMU, "mm_smi_iommu",
-			"disp0_ck"/* parent */, 20),
+	GATE_MM1_FLAGS(CLK_MM_SMI_IOMMU, "mm_smi_iommu",
+			"disp0_ck"/* parent */, 20, CLK_IS_CRITICAL),
 	/* MM2 */
 	GATE_MM2(CLK_MM_DISP_DSI, "mm_clk",
 			"f26m_ck"/* parent */, 0),

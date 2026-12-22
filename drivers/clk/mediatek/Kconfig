@@ -1168,6 +1168,13 @@ config COMMON_CLK_MT6835_MMSYS
 	help
 	  This driver supports MediaTek MT6835 display/mmsys clocks.
 
+config COMMON_CLK_MT6835_CAMSYS
+	tristate "Clock driver for MediaTek MT6835 camsys"
+	depends on COMMON_CLK_MT6835
+	default COMMON_CLK_MT6835
+	help
+	  This driver supports MediaTek MT6835 camera subsystem clock gates.
+
 config COMMON_CLK_MT6835_AUDSYS
 	tristate "Clock driver for MediaTek MT6835 audsys"
 	depends on COMMON_CLK_MT6835

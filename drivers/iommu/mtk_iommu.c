@@ -149,6 +149,7 @@
 #define INT_ID_PORT_WIDTH_6		BIT(19)
 #define CFG_IFA_MASTER_IN_ATF		BIT(20)
 #define DL_WITH_MULTI_LARB		BIT(21)
+#define HYPMMU_EN			BIT(22)
 
 #define MTK_IOMMU_HAS_FLAG_MASK(pdata, _x, mask)	\
 				((((pdata)->flags) & (mask)) == (_x))
@@ -169,6 +170,7 @@ enum mtk_iommu_plat {
 	M4U_MT2712,
 	M4U_MT6779,
 	M4U_MT6795,
+	M4U_MT6835,
 	M4U_MT8167,
 	M4U_MT8173,
 	M4U_MT8183,
@@ -765,7 +767,20 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 			goto err_unlock;
 		}
 		bank->m4u_dom = dom;
-		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
+		if (MTK_IOMMU_HAS_FLAG(data->plat_data, HYPMMU_EN)) {
+			struct arm_smccc_res res;
+
+			arm_smccc_smc(0xbb00ffa4, 0, 0, 0, 0, 0, 0, 0, &res);
+			arm_smccc_smc(0xbb00ffa5, 0xc8000000ULL >> 12,
+				      0xcc000000ULL >> 12, 0, 0, 0, 0, 0, &res);
+			arm_smccc_smc(0xbb00ffa7, 0xc8000000ULL, 0xcc000000ULL,
+				      0, 0, 0, 0, 0, &res);
+			if (!readl(bank->base + REG_MMU_PT_BASE_ADDR))
+				writel(0x7ed00000, bank->base + REG_MMU_PT_BASE_ADDR);
+			mtk_iommu_tlb_flush_all(data);
+		} else {
+			writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
+		}
 
 		pm_runtime_put(m4udev);
 	}
@@ -1159,6 +1174,12 @@ static int mtk_iommu_hw_init(const struct mtk_iommu_data *data, unsigned int ban
 		return -ENODEV;
 	}
 
+	if (MTK_IOMMU_HAS_FLAG(data->plat_data, HYPMMU_EN)) {
+		struct arm_smccc_res res;
+
+		arm_smccc_smc(0xc2000514, 0x400, 0, 0, 0, 0, 0, 0, &res);
+	}
+
 	return 0;
 }
 
@@ -1546,8 +1567,19 @@ static int __maybe_unused mtk_iommu_runtime_resume(struct device *dev)
 		writel_relaxed(reg->int_control[i], base + REG_MMU_INT_CONTROL0);
 		writel_relaxed(reg->int_main_control[i], base + REG_MMU_INT_MAIN_CONTROL);
 		writel_relaxed(reg->ivrp_paddr[i], base + REG_MMU_IVRP_PADDR);
-		writel(m4u_dom->cfg.arm_v7s_cfg.ttbr, base + REG_MMU_PT_BASE_ADDR);
+		if (MTK_IOMMU_HAS_FLAG(data->plat_data, HYPMMU_EN)) {
+			if (!readl(base + REG_MMU_PT_BASE_ADDR))
+				writel(0x7ed00000, base + REG_MMU_PT_BASE_ADDR);
+		} else {
+			writel(m4u_dom->cfg.arm_v7s_cfg.ttbr, base + REG_MMU_PT_BASE_ADDR);
+		}
 	} while (++i < data->plat_data->banks_num);
+
+	if (MTK_IOMMU_HAS_FLAG(data->plat_data, HYPMMU_EN)) {
+		struct arm_smccc_res res;
+
+		arm_smccc_smc(0xc2000514, 0x403, 0, 0, 0, 0, 0, 0, &res);
+	}
 
 	/*
 	 * Users may allocate dma buffer before they call pm_runtime_get,
@@ -1899,10 +1931,25 @@ static const struct mtk_iommu_plat_data mt8365_data = {
 	.larbid_remap	= {{0}, {1}, {2}, {3}, {4}, {5}}, /* Linear mapping. */
 };
 
+static const struct mtk_iommu_plat_data mt6835_data_mm = {
+	.m4u_plat       = M4U_MT6835,
+	.flags          = HAS_BCLK | HAS_SUB_COMM_3BITS | OUT_ORDER_WR_EN |
+			  WR_THROT_EN | IOVA_34_EN | MTK_IOMMU_TYPE_MM |
+			  PGTABLE_PA_35_EN,
+	.larbid_remap   = {{0}, {1}, {2}, {3}, {4}, {5}, {6},
+			   {MTK_INVALID_LARBID, 13, 14}},
+	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
+	.banks_num      = 1,
+	.banks_enable   = {true},
+	.iova_region    = single_domain,
+	.iova_region_nr = ARRAY_SIZE(single_domain),
+};
+
 static const struct of_device_id mtk_iommu_of_ids[] = {
 	{ .compatible = "mediatek,mt2712-m4u", .data = &mt2712_data},
 	{ .compatible = "mediatek,mt6779-m4u", .data = &mt6779_data},
 	{ .compatible = "mediatek,mt6795-m4u", .data = &mt6795_data},
+	{ .compatible = "mediatek,mt6835-disp-iommu", .data = &mt6835_data_mm},
 	{ .compatible = "mediatek,mt6893-iommu-mm", .data = &mt6893_data},
 	{ .compatible = "mediatek,mt8167-m4u", .data = &mt8167_data},
 	{ .compatible = "mediatek,mt8173-m4u", .data = &mt8173_data},

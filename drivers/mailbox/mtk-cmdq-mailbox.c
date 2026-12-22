@@ -264,9 +264,13 @@ static void cmdq_thread_irq_handler(struct cmdq *cmdq,
 	if (!(readl(thread->base + CMDQ_THR_ENABLE_TASK) & CMDQ_THR_ENABLED))
 		return;
 
-	if (irq_flag & CMDQ_THR_IRQ_ERROR)
+	if (irq_flag & CMDQ_THR_IRQ_ERROR) {
+		dev_info(cmdq->mbox.dev, "irq=%x curr=%x end=%x dbg=%x/%x\n",
+			 irq_flag, readl(thread->base + CMDQ_THR_CURR_ADDR),
+			 readl(thread->base + CMDQ_THR_END_ADDR),
+			 readl(cmdq->base + 0x300c), readl(cmdq->base + 0x3010));
 		err = true;
-	else if (irq_flag & CMDQ_THR_IRQ_DONE)
+	} else if (irq_flag & CMDQ_THR_IRQ_DONE)
 		err = false;
 	else
 		return;

@@ -69,6 +69,12 @@
 		#size-cells = <2>;
 		ranges;
 
+		/* 64 MiB of RAM kept away from Linux for camera DMA experiments */
+		cam_buf: camera-buffer@c8000000 {
+			reg = <0x0 0xc8000000 0x0 0x04000000>;
+			no-map;
+		};
+
 		ramoops@48090000 {
 			reg = <0x0 0x48090000 0x0 0x000e0000>;
 			no-map;
@@ -87,6 +93,56 @@
 			compatible = "shared-dma-pool";
 			reg = <0x0 0x7d800000 0x0 0x00600000>;
 			no-map;
+		};
+
+		/* Modem (MD1) memory. lk loads md1img into these regions and fills the tag block. */
+		md_mem_35: md-mem@ed780000 {
+			compatible = "mediatek,md_mem_usage";
+			reg = <0x0 0xed780000 0x0 0x00880000>;
+			no-map;
+		};
+		md_mem_34: md-mem@d4000000 {
+			compatible = "mediatek,md_mem_usage";
+			reg = <0x0 0xd4000000 0x0 0x05b40000>;
+			no-map;
+		};
+		md_mem_33: md-mem@d3000000 {
+			compatible = "mediatek,md_mem_usage";
+			reg = <0x0 0xd3000000 0x0 0x00240000>;
+			no-map;
+		};
+		md_mem_30: md-mem@d0000000 {
+			compatible = "mediatek,md_mem_usage";
+			reg = <0x0 0xd0000000 0x0 0x02c50000>;
+			no-map;
+		};
+		ap_md_c_smem: ap-md-c-smem@8c000000 {
+			compatible = "mediatek,ap_md_c_smem";
+			reg = <0x0 0x8c000000 0x0 0x01360000>;
+			no-map;
+		};
+		ap_md_nc_smem: ap-md-nc-smem@8e000000 {
+			compatible = "mediatek,ap_md_nc_smem";
+			reg = <0x0 0x8e000000 0x0 0x00130000>;
+			no-map;
+		};
+		ccci_tag_mem: ccci-tag-mem@bfdf0000 {
+			compatible = "mediatek,ccci_tag_mem";
+			reg = <0x0 0xbfdf0000 0x0 0x00010000>;
+			no-map;
+		};
+		dpmaif_resv_cache_mem: ccci-dpmaif-cache-memory {
+			compatible = "mediatek,dpmaif-resv-cache-mem";
+			size = <0x0 0x190000>;
+			alignment = <0x0 0x1000>;
+			alloc-ranges = <0x0 0x40000000 0x0 0xf0000000>;
+		};
+		dpmaif_resv_nocache_mem: ccci-dpmaif-nocache-memory {
+			compatible = "mediatek,dpmaif-resv-nocache-mem";
+			no-map;
+			size = <0x0 0x50000>;
+			alignment = <0x0 0x1000>;
+			alloc-ranges = <0x0 0x40000000 0x0 0xf0000000>;
 		};
 
 		framebuffer_mem: framebuffer@fdf91000 {
@@ -254,6 +310,46 @@
 		pins-bus {
 			pinmux = <PINMUX_GPIO139__FUNC_SCL6>,
 				 <PINMUX_GPIO140__FUNC_SDA6>;
+			bias-pull-up;
+		};
+	};
+
+	/* EXPERIMENT: the sensor buses are SCP-owned on Android, but the same pins can be muxed to the AP
+	 * controllers (function 1 = SCL1/SDA1 and SCL9/SDA9). The SCP is not running on mainline, so the AP
+	 * can probe for the accelerometer directly. */
+	/* EXPERIMENT: spi2 is SCP-owned on Android (GPIO64..67 = SCP_SPI2_*). Mux it to the AP controller
+	 * and probe an LSM6DSO on it. */
+	spi2_pins: spi2-pins {
+		pins-clk {
+			pinmux = <PINMUX_GPIO64__FUNC_SPI2_CLK>;
+			bias-disable;
+		};
+		pins-cs {
+			pinmux = <PINMUX_GPIO65__FUNC_SPI2_CSB>;
+			bias-pull-up;
+		};
+		pins-mosi {
+			pinmux = <PINMUX_GPIO66__FUNC_SPI2_MO>;
+			bias-disable;
+		};
+		pins-miso {
+			pinmux = <PINMUX_GPIO67__FUNC_SPI2_MI>;
+			bias-pull-down;
+		};
+	};
+
+	i2c1_pins: i2c1-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO129__FUNC_SCL1>,
+				 <PINMUX_GPIO130__FUNC_SDA1>;
+			bias-pull-up;
+		};
+	};
+
+	i2c9_pins: i2c9-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO145__FUNC_SCL9>,
+				 <PINMUX_GPIO146__FUNC_SDA9>;
 			bias-pull-up;
 		};
 	};
@@ -821,6 +917,14 @@
 	pinctrl-0 = <&i2c3_pins>;
 	clock-frequency = <400000>;
 	status = "okay";
+
+	/* NXP SN220E NFC controller; the eSIM sits inside it and only appears once it is powered. */
+	nfc@28 {
+		compatible = "nxp,nxp-nci-i2c";
+		reg = <0x28>;
+		interrupts-extended = <&pio 41 IRQ_TYPE_EDGE_RISING>;
+		enable-gpios = <&pio 42 GPIO_ACTIVE_HIGH>;
+	};
 };
 
 &i2c4 {
@@ -902,6 +1006,128 @@
 	pinctrl-0 = <&i2c7_pins>;
 	clock-frequency = <400000>;
 	status = "okay";
+
+	/* camera LDO PMIC: DVDD for rear main/front, AFVDD for rear main/wide */
+	cam_pmic: aw37004@28 {
+		compatible = "aw37004";
+		reg = <0x28>;
+		cs-gpios = <&pio 20 0>;
+		vin1-gpios = <&pio 40 0>;
+		init-value = <0x00>;
+
+		regulators {
+			cam_dvdd_rear_main: ldo1 {
+				regulator-name = "cam_dvdd_rear_main";
+				regulator-min-microvolt = <600000>;
+				regulator-max-microvolt = <1800000>;
+			};
+			cam_dvdd_front: ldo2 {
+				regulator-name = "cam_dvdd_front";
+				regulator-min-microvolt = <600000>;
+				regulator-max-microvolt = <1800000>;
+			};
+			cam_afvdd_rear_wide: ldo3 {
+				regulator-name = "cam_afvdd_rear_wide";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <4300000>;
+			};
+			cam_afvdd_rear_main: ldo4 {
+				regulator-name = "cam_afvdd_rear_main";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <4300000>;
+			};
+		};
+	};
+};
+
+&pio {
+	cam0_mclk: cam0-mclk {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO91__FUNC_CMMCLK3>;
+		};
+	};
+	cam0_mclk_off: cam0-mclk-off {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO91__FUNC_GPIO91>;
+			output-low;
+		};
+	};
+	cam1_mclk: cam1-mclk {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO88__FUNC_CMMCLK0>;
+		};
+	};
+	cam1_mclk_off: cam1-mclk-off {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO88__FUNC_GPIO88>;
+			output-low;
+		};
+	};
+	cam2_mclk: cam2-mclk {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO90__FUNC_CMMCLK2>;
+		};
+	};
+	cam2_mclk_off: cam2-mclk-off {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO90__FUNC_GPIO90>;
+			output-low;
+		};
+	};
+};
+
+/ {
+	/*
+	 * Bring-up power sequencer for the three cameras (stock imgsensor power
+	 * tables). cam0 = rear main OV50D (i2c8), cam1 = front S5K3P9 (i2c4),
+	 * cam2 = rear wide OV08D (i2c2).
+	 */
+	camera_power: camera-power {
+		compatible = "vegas,cam-power";
+		pinctrl-names = "default", "cam0_mclk", "cam0_mclk_off",
+				"cam1_mclk", "cam1_mclk_off",
+				"cam2_mclk", "cam2_mclk_off";
+		pinctrl-0 = <&cam0_mclk_off>, <&cam1_mclk_off>, <&cam2_mclk_off>;
+		pinctrl-1 = <&cam0_mclk>;
+		pinctrl-2 = <&cam0_mclk_off>;
+		pinctrl-3 = <&cam1_mclk>;
+		pinctrl-4 = <&cam1_mclk_off>;
+		pinctrl-5 = <&cam2_mclk>;
+		pinctrl-6 = <&cam2_mclk_off>;
+
+		clocks = <&topckgen CLK_TOP_CAMTG_SEL>, <&topckgen CLK_TOP_CAMTG2_SEL>,
+			 <&topckgen CLK_TOP_CAMTG3_SEL>, <&topckgen CLK_TOP_CAMTG4_SEL>,
+			 <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		clock-names = "tg0", "tg1", "tg2", "tg3", "mclk24";
+		power-domains = <&scpsys MT6835_POWER_DOMAIN_CAM_MAIN>;
+		iommus = <&disp_iommu 0x1a7>;
+		/* camsys main gates, switched together by camsys_on */
+		camsys-clocks = <&camsys_main CLK_CAM_M_LARB13>, <&camsys_main CLK_CAM_M_LARB14>,
+				<&camsys_main CLK_CAM_M_CAM>, <&camsys_main CLK_CAM_M_CAMTG>,
+				<&camsys_main CLK_CAM_M_SENINF>, <&camsys_main CLK_CAM_M_CAMSV1>,
+				<&camsys_main CLK_CAM_M_CAMSV2>, <&camsys_main CLK_CAM_M_CAMSV3>,
+				<&camsys_main CLK_CAM_M_CAM2MM_GALS>,
+				<&camsys_rawa CLK_CAM_RA_LARBX>, <&camsys_rawa CLK_CAM_RA_CAM>,
+				<&camsys_rawa CLK_CAM_RA_CAMTG>,
+				<&topckgen CLK_TOP_CAM_SEL>, <&topckgen CLK_TOP_CAMTM_SEL>,
+				<&topckgen CLK_TOP_SENINF_SEL>, <&topckgen CLK_TOP_SENINF1_SEL>,
+				<&topckgen CLK_TOP_SENINF2_SEL>;
+
+		iovdd-gpios = <&pio 58 GPIO_ACTIVE_HIGH>;
+		cam0-rst-gpios = <&pio 28 GPIO_ACTIVE_HIGH>;
+		cam0-avdd-gpios = <&pio 22 GPIO_ACTIVE_HIGH>;
+		cam0-ois-gpios = <&pio 56 GPIO_ACTIVE_HIGH>;
+		cam1-rst-gpios = <&pio 25 GPIO_ACTIVE_HIGH>;
+		cam1-avdd-gpios = <&pio 35 GPIO_ACTIVE_HIGH>;
+		cam2-rst-gpios = <&pio 27 GPIO_ACTIVE_HIGH>;
+		cam2-avdd-gpios = <&pio 26 GPIO_ACTIVE_HIGH>;
+		cam2-dvdd-gpios = <&pio 10 GPIO_ACTIVE_HIGH>;
+
+		cam0-dvdd-supply = <&cam_dvdd_rear_main>;
+		cam0-af-supply = <&cam_afvdd_rear_main>;
+		cam1-dvdd-supply = <&cam_dvdd_front>;
+		cam2-af-supply = <&cam_afvdd_rear_wide>;
+	};
 };
 
 &i2c8 {
@@ -1035,5 +1261,181 @@
 		audio-codec {
 			sound-dai = <&mt6377_codec 0>;
 		};
+	};
+};
+
+/* EXPERIMENT: SCP-side sensor buses, probed from the AP (see i2c1_pins) */
+&i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
+&i2c9 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c9_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
+&spi2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi2_pins>;
+	status = "okay";
+
+	imu@0 {
+		compatible = "st,lsm6dso";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+	};
+};
+
+/*
+ * Modem (CCCI) nodes ported from the stock 5.15 DT.  `ccci,modem_info_v2` is copied
+ * at boot from lk's own DT (arch/arm64/kernel/setup.c) because lk writes the real
+ * location of its tag block there; the zeros below are only a placeholder.
+ */
+&{/soc} {
+	mddriver: mddriver {
+		compatible = "mediatek,mddriver";
+		ccci,modem_info_v2 = <0 0 0 0 0 0 0 0 0 0 0 0>;
+		md_low_power_addr = <0x00 0x8e01fc00>;
+		md1_ccb_cap_gear = <0x0e>;
+		md1_ccb_gear_list = "1(2,20);2(2,10);3(0,0);4(2,30);11(2,2);12(2,62);13(2,94);14(2,14)";
+		mediatek,mdhif-type = <0x06>;
+		mediatek,md-id = <0x00>;
+		mediatek,ap-plat-info = <0x1ab3>;
+		mediatek,md-generation = <0x189b>;
+		mediatek,offset-epon-md1 = <0x64 0x06>;
+		mediatek,cldma-capability = <0x0e>;
+		mediatek,power-flow-config = <0x02>;
+		mediatek,srclken-o1 = <0x4000>;
+		reg = <0x0 0x0d180000 0x0 0x2000>;
+		interrupts = <GIC_SPI 543 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 228 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH 0>;
+		power-domains = <&scpsys MT6835_POWER_DOMAIN_MD>, <&scpsys MT6835_POWER_DOMAIN_MD>;
+		ccci-infracfg = <&infracfg_ao>;
+		ccci-topckgen = <&topckgen>;
+		ccci-spmsleep = <&spm>;
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		md-bus-addr@0 {
+			compatible = "mediatek,md-bus";
+			reg = <0x0 0x21a00200 0x0 0x4>;
+		};
+	};
+
+	mdcldmaout_ao@10015400 {
+		compatible = "mediatek,mdcldmaout_ao";
+		reg = <0x0 0x10015400 0x0 0x400>;
+	};
+	mdcldmamisc_ao@10015800 {
+		compatible = "mediatek,mdcldmamisc_ao";
+		reg = <0x0 0x10015800 0x0 0x400>;
+	};
+	ap_ccif0@10209000 {
+		compatible = "mediatek,ap_ccif0";
+		reg = <0x0 0x10209000 0x0 0x1000>;
+	};
+	md_ccif0@1020a000 {
+		compatible = "mediatek,md_ccif0";
+		reg = <0x0 0x1020a000 0x0 0x1000>;
+	};
+	ap_ccif1@1020b000 {
+		compatible = "mediatek,ap_ccif1";
+		reg = <0x0 0x1020b000 0x0 0x1000>;
+	};
+	md_ccif1@1020c000 {
+		compatible = "mediatek,md_ccif1";
+		reg = <0x0 0x1020c000 0x0 0x1000>;
+	};
+	mdcldmain@1021c000 {
+		compatible = "mediatek,mdcldmain";
+		reg = <0x0 0x1021c000 0x0 0x400>;
+	};
+	mdcldmaout@1021c400 {
+		compatible = "mediatek,mdcldmaout";
+		reg = <0x0 0x1021c400 0x0 0x400>;
+	};
+	mdcldmamisc@1021c800 {
+		compatible = "mediatek,mdcldmamisc";
+		reg = <0x0 0x1021c800 0x0 0x400>;
+	};
+	mdcldmamisc@1021cc00 {
+		compatible = "mediatek,mdcldmamisc";
+		reg = <0x0 0x1021cc00 0x0 0x400>;
+	};
+	ap_ccif2@1023c000 {
+		compatible = "mediatek,ap_ccif2";
+		reg = <0x0 0x1023c000 0x0 0x1000>;
+	};
+	md_ccif2@1023d000 {
+		compatible = "mediatek,md_ccif2";
+		reg = <0x0 0x1023d000 0x0 0x1000>;
+	};
+
+	dpmaif: dpmaif@10014000 {
+		compatible = "mediatek,dpmaif";
+		reg = <0x0 0x10014000 0x0 0x1000>,
+		      <0x0 0x1022d000 0x0 0x1000>,
+		      <0x0 0x1022c000 0x0 0x1000>,
+		      <0x0 0x1022e000 0x0 0x1000>;
+		interrupts = <GIC_SPI 238 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 259 IRQ_TYPE_LEVEL_HIGH 0>;
+		mediatek,dpmaif-ver = <0x03>;
+		mediatek,dpmaif-cap = <0x04>;
+		mediatek,plat-info = <0x1ab3>;
+		mediatek,skb-gfp-mask = <0x01>;
+		clocks = <&infracfg_ao 11>, <&infracfg_ao 6>, <&infracfg_ao 14>;
+		clock-names = "infra-dpmaif-clk", "infra-dpmaif-blk-clk", "infra-dpmaif-rg-mmw-clk";
+		net-spd-ver = <0x06>;
+		hw-reset-ver = <0x01>;
+		dpmaif-infracfg = <&infracfg_ao>;
+	};
+
+	infracfg_ao_mem@10002000 {
+		compatible = "mediatek,infracfg_ao_mem";
+		reg = <0x0 0x10002000 0x0 0x1000>;
+	};
+
+	modem_pericfg: pericfg@10003000 {
+		compatible = "mediatek,pericfg", "syscon";
+		reg = <0x0 0x10003000 0x0 0x1000>;
+	};
+
+	ccifdriver: ccifdriver@10209000 {
+		compatible = "mediatek,ccci_ccif";
+		reg = <0x0 0x10209000 0x0 0x1000>, <0x0 0x1020a000 0x0 0x1000>;
+		mediatek,sram-size = <0x200>;
+		mediatek,ccif-hw-reset-ver = <0x01>;
+		mediatek,ccif-hw-reset-bit = <0x12>;
+		interrupts = <GIC_SPI 228 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH 0>;
+		ccif-pericfg = <&modem_pericfg>;
+		clocks = <&infracfg_ao 4>, <&infracfg_ao 5>, <&infracfg_ao 2>, <&infracfg_ao 3>, <&infracfg_ao 13>, <&infracfg_ao 8>;
+		clock-names = "infra-ccif-ap", "infra-ccif-md", "infra-ccif1-ap", "infra-ccif1-md", "infra-ccif4-md", "infra-ccif5-md";
+	};
+
+	ccci_scp: ccci-scp {
+		compatible = "mediatek,ccci_md_scp";
+		reg = <0x0 0x1023c000 0x0 0x1000>, <0x0 0x1023d000 0x0 0x1000>;
+		clocks = <&infracfg_ao 9>, <&infracfg_ao 10>;
+		clock-names = "infra-ccif2-ap", "infra-ccif2-md";
+	};
+};
+
+/* The CCCI driver finds the infracfg block by its vendor compatible string. */
+&infracfg {
+	compatible = "mediatek,mt6835-infracfg", "mediatek,infracfg", "syscon", "simple-mfd";
+};
+
+&{/} {
+	vegas_cmdq_test: vegas-cmdq-test {
+		compatible = "vegas,cmdq-test";
+		mboxes = <&gce_m 14 0>;
 	};
 };

@@ -630,8 +630,10 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 	else
 		ret = scpsys_ctl_pwrseq_on(pd);
 
-	if (ret)
+	if (ret) {
+		pr_err("vegas-pd: %s pwrseq_on failed %d\n", genpd->name, ret);
 		goto err_pwr_ack;
+	}
 
 	/*
 	 * In few Mediatek platforms(e.g. MT6779), the bus protect policy is
@@ -646,12 +648,16 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 	}
 
 	ret = scpsys_sram_enable(pd);
-	if (ret < 0)
+	if (ret < 0) {
+		pr_err("vegas-pd: %s sram_enable failed %d\n", genpd->name, ret);
 		goto err_disable_subsys_clks;
+	}
 
 	ret = scpsys_bus_protect_disable(pd);
-	if (ret < 0)
+	if (ret < 0) {
+		pr_err("vegas-pd: %s bus_protect_disable failed %d\n", genpd->name, ret);
 		goto err_disable_sram;
+	}
 
 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_STRICT_BUS_PROTECTION)) {
 		ret = clk_bulk_prepare_enable(pd->num_subsys_clks,
