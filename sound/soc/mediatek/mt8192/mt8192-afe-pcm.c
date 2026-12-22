@@ -1898,6 +1898,9 @@ static bool mt8192_is_volatile_reg(struct device *dev, unsigned int reg)
 	case AFE_DL2_LCH_MON:
 	case AFE_DL12_RCH1_MON:
 	case AFE_DL12_LCH1_MON:
+	case 0x1b00: /* MT6835_AFE_AGENT_ON */
+	case 0x1b04: /* MT6835_AFE_AGENT_ON_SET */
+	case 0x1b08: /* MT6835_AFE_AGENT_ON_CLR */
 	case AFE_DL12_RCH2_MON:
 	case AFE_DL12_LCH2_MON:
 	case AFE_DL3_RCH_MON:
@@ -2022,30 +2025,37 @@ static irqreturn_t mt8192_afe_irq_handler(int irq_id, void *dev)
 {
 	struct mtk_base_afe *afe = dev;
 	struct mtk_base_afe_irq *irq;
-	unsigned int status;
-	unsigned int status_mcu;
-	unsigned int mcu_en;
+	unsigned int status = 0;
+	unsigned int status_mcu = 0;
+	unsigned int mcu_en = 0;
 	int ret;
 	int i;
 
-	/* get irq that is sent to MCU */
-	regmap_read(afe->regmap, AFE_IRQ_MCU_EN, &mcu_en);
+	if (pm_runtime_status_suspended(afe->dev) || afe->suspended) {
+		dev_warn_ratelimited(afe->dev, "%s(), irq while AFE suspended\n",
+				     __func__);
+		return IRQ_NONE;
+	}
 
-	ret = regmap_read(afe->regmap, AFE_IRQ_MCU_STATUS, &status);
+	/* get irq that is sent to MCU */
+	ret = regmap_read(afe->regmap, AFE_IRQ_MCU_EN, &mcu_en);
+	if (!ret)
+		ret = regmap_read(afe->regmap, AFE_IRQ_MCU_STATUS, &status);
 	/* only care IRQ which is sent to MCU */
 	status_mcu = status & mcu_en & AFE_IRQ_STATUS_BITS;
 
 	if (ret || status_mcu == 0) {
-		dev_err(afe->dev, "%s(), irq status err, ret %d, status 0x%x, mcu_en 0x%x\n",
-			__func__, ret, status, mcu_en);
+		dev_err_ratelimited(afe->dev, "%s(), irq status err, ret %d, status 0x%x, mcu_en 0x%x\n",
+				    __func__, ret, status, mcu_en);
 
 		goto err_irq;
 	}
 
 	for (i = 0; i < MT8192_MEMIF_NUM; i++) {
 		struct mtk_base_afe_memif *memif = &afe->memif[i];
+		struct snd_pcm_substream *substream = READ_ONCE(memif->substream);
 
-		if (!memif->substream)
+		if (!substream)
 			continue;
 
 		if (memif->irq_usage < 0)
@@ -2054,14 +2064,15 @@ static irqreturn_t mt8192_afe_irq_handler(int irq_id, void *dev)
 		irq = &afe->irqs[memif->irq_usage];
 
 		if (status_mcu & (1 << irq->irq_data->irq_en_shift))
-			snd_pcm_period_elapsed(memif->substream);
+			snd_pcm_period_elapsed(substream);
 	}
 
 err_irq:
 	/* clear irq */
-	regmap_write(afe->regmap,
-		     AFE_IRQ_MCU_CLR,
-		     status_mcu);
+	if (!ret && status_mcu)
+		regmap_write(afe->regmap,
+			     AFE_IRQ_MCU_CLR,
+			     status_mcu);
 
 	return IRQ_HANDLED;
 }
@@ -2075,6 +2086,11 @@ static int mt8192_afe_runtime_suspend(struct device *dev)
 
 	if (!afe->regmap || afe_priv->pm_runtime_bypass_reg_ctl)
 		goto skip_regmap;
+
+	/* disable all MCU IRQs and memif agents before turning off AFE */
+	regmap_write(afe->regmap, AFE_IRQ_MCU_CON0, 0x0);
+	if (afe_priv->is_mt6835)
+		regmap_write(afe->regmap, MT6835_AFE_AGENT_ON, 0x0);
 
 	/* disable AFE */
 	regmap_update_bits(afe->regmap, AFE_DAC_CON0, AFE_ON_MASK_SFT, 0x0);
@@ -2098,12 +2114,18 @@ static int mt8192_afe_runtime_suspend(struct device *dev)
 			   INNER_LOOP_BACK_MODE_MASK_SFT,
 			   0x3f << INNER_LOOP_BACK_MODE_SFT);
 
-	/* cache only */
-	regcache_cache_only(afe->regmap, true);
-	regcache_mark_dirty(afe->regmap);
-
 skip_regmap:
+	/*
+	 * Disable clocks before switching the shared syscon regmap to
+	 * cache-only, so clk-mt6835-aud can actually gate CLK_AFE in
+	 * AUDIO_TOP_CON0 while the bus clocks are still active.
+	 */
 	mt8192_afe_disable_clock(afe);
+
+	if (afe->regmap && !afe_priv->pm_runtime_bypass_reg_ctl) {
+		regcache_cache_only(afe->regmap, true);
+		regcache_mark_dirty(afe->regmap);
+	}
 	return 0;
 }
 
@@ -2113,14 +2135,25 @@ static int mt8192_afe_runtime_resume(struct device *dev)
 	struct mt8192_afe_private *afe_priv = afe->platform_priv;
 	int ret;
 
+	/*
+	 * Leave cache-only mode before enabling clocks: CLK_AFE lives in
+	 * AUDIO_TOP_CON0 of the same shared syscon regmap. If cache-only is
+	 * still set, clk_prepare_enable(CLK_AFE) silently fails with -EBUSY
+	 * on volatile AUDIO_TOP_CON0 and leaves PDN_AFE gated in hardware.
+	 */
+	if (afe->regmap && !afe_priv->pm_runtime_bypass_reg_ctl)
+		regcache_cache_only(afe->regmap, false);
+
 	ret = mt8192_afe_enable_clock(afe);
-	if (ret)
+	if (ret) {
+		if (afe->regmap && !afe_priv->pm_runtime_bypass_reg_ctl)
+			regcache_cache_only(afe->regmap, true);
 		return ret;
+	}
 
 	if (!afe->regmap || afe_priv->pm_runtime_bypass_reg_ctl)
 		goto skip_regmap;
 
-	regcache_cache_only(afe->regmap, false);
 	regcache_sync(afe->regmap);
 
 	/* enable audio sys DCM for power saving (the infracfg bit is MT8192-only) */
@@ -2340,14 +2373,8 @@ static int mt8192_afe_pcm_dev_probe(struct platform_device *pdev)
 
 static void mt8192_afe_pcm_dev_remove(struct platform_device *pdev)
 {
-	struct mtk_base_afe *afe = platform_get_drvdata(pdev);
-
-	pm_runtime_disable(&pdev->dev);
 	if (!pm_runtime_status_suspended(&pdev->dev))
 		mt8192_afe_runtime_suspend(&pdev->dev);
-
-	/* disable afe clock */
-	mt8192_afe_disable_clock(afe);
 }
 
 static const struct of_device_id mt8192_afe_pcm_dt_match[] = {
@@ -2358,6 +2385,8 @@ static const struct of_device_id mt8192_afe_pcm_dt_match[] = {
 MODULE_DEVICE_TABLE(of, mt8192_afe_pcm_dt_match);
 
 static const struct dev_pm_ops mt8192_afe_pm_ops = {
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+			    pm_runtime_force_resume)
 	RUNTIME_PM_OPS(mt8192_afe_runtime_suspend,
 		       mt8192_afe_runtime_resume, NULL)
 };

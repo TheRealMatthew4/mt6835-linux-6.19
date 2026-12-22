@@ -7,6 +7,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/pm_runtime.h>
 #include <linux/dma-mapping.h>
 #include <sound/soc.h>
 
@@ -90,23 +91,45 @@ snd_pcm_uframes_t mtk_afe_pcm_pointer(struct snd_soc_component *component,
 	int reg_ofs_base = memif_data->reg_ofs_base;
 	int reg_ofs_cur = memif_data->reg_ofs_cur;
 	unsigned int hw_ptr = 0, hw_base = 0;
-	int ret, pcm_ptr_bytes;
+	unsigned int pcm_ptr_bytes;
+	int ret;
+
+	if (pm_runtime_status_suspended(dev) || afe->suspended) {
+		dev_warn_ratelimited(dev, "%s: %s called while AFE suspended\n",
+				     __func__, memif_data->name);
+		return 0;
+	}
 
 	ret = regmap_read(regmap, reg_ofs_cur, &hw_ptr);
 	if (ret || hw_ptr == 0) {
-		dev_err(dev, "%s hw_ptr err\n", __func__);
+		dev_err_ratelimited(dev, "%s: %s hw_ptr err (ret=%d cur=0x%x)\n",
+				    __func__, memif_data->name, ret, hw_ptr);
 		pcm_ptr_bytes = 0;
 		goto POINTER_RETURN_FRAMES;
 	}
 
 	ret = regmap_read(regmap, reg_ofs_base, &hw_base);
 	if (ret || hw_base == 0) {
-		dev_err(dev, "%s hw_ptr err\n", __func__);
+		dev_err_ratelimited(dev, "%s: %s hw_base err (ret=%d base=0x%x)\n",
+				    __func__, memif_data->name, ret, hw_base);
+		pcm_ptr_bytes = 0;
+		goto POINTER_RETURN_FRAMES;
+	}
+
+	if (hw_ptr < hw_base) {
+		dev_warn_ratelimited(dev, "%s: %s hw_ptr 0x%x < hw_base 0x%x\n",
+				     __func__, memif_data->name, hw_ptr, hw_base);
 		pcm_ptr_bytes = 0;
 		goto POINTER_RETURN_FRAMES;
 	}
 
 	pcm_ptr_bytes = hw_ptr - hw_base;
+	if (pcm_ptr_bytes >= substream->runtime->dma_bytes) {
+		dev_warn_ratelimited(dev, "%s: %s ptr 0x%x >= dma_bytes 0x%zx (cur=0x%x base=0x%x)\n",
+				     __func__, memif_data->name, pcm_ptr_bytes,
+				     substream->runtime->dma_bytes, hw_ptr, hw_base);
+		pcm_ptr_bytes = 0;
+	}
 
 POINTER_RETURN_FRAMES:
 	return bytes_to_frames(substream->runtime, pcm_ptr_bytes);

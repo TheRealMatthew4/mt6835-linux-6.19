@@ -111,8 +111,8 @@ void mtk_afe_fe_shutdown(struct snd_pcm_substream *substream,
 	if (!memif->const_irq) {
 		mtk_dynamic_irq_release(afe, irq_id);
 		memif->irq_usage = -1;
-		memif->substream = NULL;
 	}
+	WRITE_ONCE(memif->substream, NULL);
 }
 EXPORT_SYMBOL_GPL(mtk_afe_fe_shutdown);
 
@@ -212,6 +212,10 @@ int mtk_afe_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
+		if (cmd == SNDRV_PCM_TRIGGER_RESUME && memif->dma_bytes)
+			mtk_memif_set_addr(afe, id, memif->dma_area,
+					   memif->dma_addr, memif->dma_bytes);
+
 		ret = mtk_memif_set_enable(afe, id);
 		if (ret) {
 			dev_err(afe->dev, "%s(), error, id %d, memif enable, ret %d\n",
