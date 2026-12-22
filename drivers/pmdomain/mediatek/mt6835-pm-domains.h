@@ -236,7 +236,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_CAM_MAIN] = {
 		.name = "cam_main",
-		.caps = MTK_SCPD_ALWAYS_ON,
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe44,
@@ -255,7 +255,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_CAM_SUBA] = {
 		.name = "cam_suba",
-		.caps = MTK_SCPD_ALWAYS_ON,
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe4c,
@@ -287,7 +287,6 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_DISP] = {
 		.name = "disp",
-		.caps = MTK_SCPD_ALWAYS_ON, /* no DRM driver yet: keep lk display alive (sync_state would power it off at ~17 s) */
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe64,
@@ -306,7 +305,6 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_MM_INFRA] = {
 		.name = "mm_infra",
-		.caps = MTK_SCPD_ALWAYS_ON, /* no DRM driver yet: keep lk display alive (sync_state would power it off at ~17 s) */
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe6c,

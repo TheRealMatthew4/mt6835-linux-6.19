@@ -40,6 +40,8 @@ struct ft8725_ts {
 	size_t buf_size;
 	int fw_retries;
 	bool ready;
+	u8 *fw_buf;
+	struct firmware cached_fw;
 	u32 max_x;
 	u32 max_y;
 };
@@ -262,19 +264,31 @@ static void ft8725_fw_work(struct work_struct *work)
 	const struct firmware *fw = NULL;
 	int ret;
 
-	ret = firmware_request_nowarn(&fw, FTS_FW_NAME, &ts->spi->dev);
-	if (ret) {
-		if (++ts->fw_retries < 30) {
-			schedule_delayed_work(&ts->fw_work, msecs_to_jiffies(1000));
+	if (!ts->fw_buf) {
+		ret = firmware_request_nowarn(&fw, FTS_FW_NAME, &ts->spi->dev);
+		if (ret) {
+			if (++ts->fw_retries < 30) {
+				schedule_delayed_work(&ts->fw_work,
+						      msecs_to_jiffies(1000));
+				return;
+			}
+			dev_err(&ts->spi->dev,
+				"failed to load %s after %d retries: %d\n",
+				FTS_FW_NAME, ts->fw_retries, ret);
 			return;
 		}
-		dev_err(&ts->spi->dev, "failed to load %s after %d retries: %d\n",
-			FTS_FW_NAME, ts->fw_retries, ret);
-		return;
+		ts->fw_buf = devm_kmemdup(&ts->spi->dev, fw->data, fw->size,
+					  GFP_KERNEL);
+		if (!ts->fw_buf) {
+			release_firmware(fw);
+			return;
+		}
+		ts->cached_fw.data = ts->fw_buf;
+		ts->cached_fw.size = fw->size;
+		release_firmware(fw);
 	}
 
-	ret = ft8725_upload_fw(ts, fw);
-	release_firmware(fw);
+	ret = ft8725_upload_fw(ts, &ts->cached_fw);
 	if (ret) {
 		dev_err(&ts->spi->dev, "firmware upload failed: %d\n", ret);
 		return;
@@ -363,8 +377,10 @@ static int ft8725_suspend(struct device *dev)
 	struct ft8725_ts *ts = spi_get_drvdata(spi);
 
 	cancel_delayed_work_sync(&ts->fw_work);
-	if (ts->ready)
+	if (ts->ready) {
 		disable_irq(spi->irq);
+		ts->ready = false;
+	}
 
 	return 0;
 }
@@ -374,8 +390,8 @@ static int ft8725_resume(struct device *dev)
 	struct spi_device *spi = to_spi_device(dev);
 	struct ft8725_ts *ts = spi_get_drvdata(spi);
 
-	if (ts->ready)
-		enable_irq(spi->irq);
+	if (ts->fw_buf)
+		schedule_delayed_work(&ts->fw_work, msecs_to_jiffies(150));
 
 	return 0;
 }
