@@ -1021,6 +1021,12 @@
 			#clock-cells = <1>;
 		};
 
+		mdpsys_config: syscon@1f000000 {
+			compatible = "mediatek,mt6835-mdpsys_config", "syscon";
+			reg = <0 0x1f000000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
 		camsys_main: syscon@1a000000 {
 			compatible = "mediatek,mt6835-camsys_main", "syscon";
 			reg = <0 0x1a000000 0 0x1000>;
@@ -1155,11 +1161,12 @@
 
 					power-domain@MT6835_POWER_DOMAIN_DISP {
 						reg = <MT6835_POWER_DOMAIN_DISP>;
-						/* TODO: add mdp_lp-0 once clk-mt6835-mdpsys is ported */
 						clocks = <&topckgen CLK_TOP_DISP0_SEL>,
 							 <&topckgen CLK_TOP_MDP0_SEL>,
-							 <&dispsys_config CLK_MM_DISP_DSI>;
-						clock-names = "disp", "mdp", "disp-0";
+							 <&dispsys_config CLK_MM_DISP_DSI>,
+							 <&dispsys_config CLK_MM_SMI_IOMMU>,
+							 <&mdpsys_config CLK_MDP_SMI0>;
+						clock-names = "disp", "mdp", "disp-0", "disp-1", "mdp_lp-0";
 						#power-domain-cells = <0>;
 					};
 

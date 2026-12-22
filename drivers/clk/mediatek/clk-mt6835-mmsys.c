@@ -164,8 +164,8 @@ static const struct mtk_gate mm_clks[] = {
 			"disp0_ck"/* parent */, 18),
 	GATE_MM1(CLK_MM_DUMMY_MOD_B7, "mm_dummy_mod_b7",
 			"disp0_ck"/* parent */, 19),
-	GATE_MM1_FLAGS(CLK_MM_SMI_IOMMU, "mm_smi_iommu",
-			"disp0_ck"/* parent */, 20, CLK_IS_CRITICAL),
+	GATE_MM1(CLK_MM_SMI_IOMMU, "mm_smi_iommu",
+			"disp0_ck"/* parent */, 20),
 	/* MM2 */
 	GATE_MM2(CLK_MM_DISP_DSI, "mm_clk",
 			"f26m_ck"/* parent */, 0),
@@ -226,6 +226,54 @@ static const struct mtk_clk_desc mminfra_config_mcd = {
 	.num_clks = ARRAY_SIZE(mminfra_config_clks),
 };
 
+#define GATE_MDP0(_id, _name, _parent, _shift) {	\
+		.id = _id,				\
+		.name = _name,				\
+		.parent_name = _parent,			\
+		.regs = &mm0_cg_regs,			\
+		.shift = _shift,			\
+		.ops = &mtk_clk_gate_ops_setclr,	\
+	}
+
+#define GATE_MDP1(_id, _name, _parent, _shift) {	\
+		.id = _id,				\
+		.name = _name,				\
+		.parent_name = _parent,			\
+		.regs = &mm1_cg_regs,			\
+		.shift = _shift,			\
+		.ops = &mtk_clk_gate_ops_setclr,	\
+	}
+
+static const struct mtk_gate mdp_clks[] = {
+	/* MDP0 */
+	GATE_MDP0(CLK_MDP_MUTEX0, "mdp_mutex0", "mdp0_ck", 0),
+	GATE_MDP0(CLK_MDP_APB_BUS, "mdp_apb_bus", "mdp0_ck", 1),
+	GATE_MDP0(CLK_MDP_SMI0, "mdp_smi0", "mdp0_ck", 2),
+	GATE_MDP0(CLK_MDP_RDMA0, "mdp_rdma0", "mdp0_ck", 3),
+	GATE_MDP0(CLK_MDP_FG0, "mdp_fg0", "mdp0_ck", 4),
+	GATE_MDP0(CLK_MDP_HDR0, "mdp_hdr0", "mdp0_ck", 5),
+	GATE_MDP0(CLK_MDP_AAL0, "mdp_aal0", "mdp0_ck", 6),
+	GATE_MDP0(CLK_MDP_RSZ0, "mdp_rsz0", "mdp0_ck", 7),
+	GATE_MDP0(CLK_MDP_TDSHP0, "mdp_tdshp0", "mdp0_ck", 8),
+	GATE_MDP0(CLK_MDP_COLOR0, "mdp_color0", "mdp0_ck", 9),
+	GATE_MDP0(CLK_MDP_WROT0, "mdp_wrot0", "mdp0_ck", 10),
+	GATE_MDP0(CLK_MDP_FAKE_ENG0, "mdp_fake_eng0", "mdp0_ck", 11),
+	GATE_MDP0(CLK_MDP_DLI_ASYNC0, "mdp_dli_async0", "mdp0_ck", 12),
+	GATE_MDP0(CLK_MDP_DLI_ASYNC1, "mdp_dli_async1", "mdp0_ck", 13),
+	GATE_MDP0(CLK_MDP_RSZ2, "mdp_rsz2", "mdp0_ck", 24),
+	GATE_MDP0(CLK_MDP_WROT2, "mdp_wrot2", "mdp0_ck", 25),
+	/* MDP1 */
+	GATE_MDP1(CLK_MDP_FMM_IMG_DL_ASYNC0, "mdp_fmm_dl_async0", "mdp0_ck", 0),
+	GATE_MDP1(CLK_MDP_FMM_IMG_DL_ASYNC1, "mdp_fmm_dl_async1", "mdp0_ck", 1),
+	GATE_MDP1(CLK_MDP_FIMG_IMG_DL_ASYNC0, "mdp_fimg_dl_async0", "img1_ck", 2),
+	GATE_MDP1(CLK_MDP_FIMG_IMG_DL_ASYNC1, "mdp_fimg_dl_async1", "img1_ck", 3),
+};
+
+static const struct mtk_clk_desc mdp_mcd = {
+	.clks = mdp_clks,
+	.num_clks = ARRAY_SIZE(mdp_clks),
+};
+
 static const struct of_device_id of_match_clk_mt6835_mmsys[] = {
 	{
 		.compatible = "mediatek,mt6835-dispsys_config",
@@ -233,6 +281,9 @@ static const struct of_device_id of_match_clk_mt6835_mmsys[] = {
 	}, {
 		.compatible = "mediatek,mt6835-mminfra_config",
 		.data = &mminfra_config_mcd,
+	}, {
+		.compatible = "mediatek,mt6835-mdpsys_config",
+		.data = &mdp_mcd,
 	}, {
 		/* sentinel */
 	}

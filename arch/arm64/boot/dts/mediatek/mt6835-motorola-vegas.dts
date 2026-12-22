@@ -159,9 +159,39 @@
 	 */
 	display@14004000 {
 		compatible = "vegas,mt6835-ovl-kms";
-		reg = <0x0 0x14004000 0x0 0x1000>;
+		reg = <0x0 0x14004000 0x0 0x1000>,
+		      <0x0 0x14000000 0x0 0x1000>,
+		      <0x0 0x14001000 0x0 0x1000>,
+		      <0x0 0x14002000 0x0 0x1000>,
+		      <0x0 0x14006000 0x0 0x1000>,
+		      <0x0 0x14008000 0x0 0x1000>,
+		      <0x0 0x14009000 0x0 0x1000>,
+		      <0x0 0x1400a000 0x0 0x1000>,
+		      <0x0 0x1400d000 0x0 0x1000>,
+		      <0x0 0x1400e000 0x0 0x1000>,
+		      <0x0 0x1400f000 0x0 0x1000>,
+		      <0x0 0x14010000 0x0 0x1000>,
+		      <0x0 0x14015000 0x0 0x1000>,
+		      <0x0 0x14017000 0x0 0x1000>,
+		      <0x0 0x11e50000 0x0 0x1000>,
+		      <0x0 0x14021000 0x0 0x1000>,
+		      <0x0 0x14022000 0x0 0x1000>;
+		reg-names = "ovl1_2l", "mmsys", "mutex0", "ovl0", "rdma0",
+			    "c3d0", "color0", "ccorr0", "aal0", "gamma0",
+			    "postmask0", "dither0", "dsc0", "dsi0", "mipi_tx0",
+			    "larb0", "larb1";
 		interrupts = <GIC_SPI 306 IRQ_TYPE_LEVEL_HIGH 0>;
 		memory-region = <&framebuffer_mem>;
+		power-domains = <&scpsys MT6835_POWER_DOMAIN_DISP>;
+		clocks = <&dispsys_config CLK_MM_SMI_IOMMU>,
+			 <&dispsys_config CLK_MM_DISP_DSI>,
+			 <&topckgen CLK_TOP_DISP0_SEL>,
+			 <&topckgen CLK_TOP_MMINFRA_SEL>;
+		clock-names = "smi_iommu", "mm_clk", "disp0", "mminfra";
+		reset-gpios = <&pio 86 GPIO_ACTIVE_HIGH>;
+		biasp-gpios = <&pio 150 GPIO_ACTIVE_HIGH>;
+		biasn-gpios = <&pio 124 GPIO_ACTIVE_HIGH>;
+		bias-i2c = <&lcd_bias>;
 		status = "okay";
 	};
 };
@@ -968,6 +998,11 @@
 		hwen-gpios = <&pio 151 GPIO_ACTIVE_HIGH>;
 	};
 
+	lcd_bias: lcd-bias@3e {
+		compatible = "ocp,bias_ocp2138";
+		reg = <0x3e>;
+	};
+
 	/* Speaker smart amps: AW88394 (chip id 0x2049, AW88395 driver), stock aw883xx_acf.bin */
 	spk_amp_l: audio-codec@34 {
 		compatible = "awinic,aw88395";
@@ -1099,7 +1134,7 @@
 			 <&topckgen CLK_TOP_CAMTG3_SEL>, <&topckgen CLK_TOP_CAMTG4_SEL>,
 			 <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
 		clock-names = "tg0", "tg1", "tg2", "tg3", "mclk24";
-		power-domains = <&scpsys MT6835_POWER_DOMAIN_CAM_MAIN>;
+		power-domains = <&scpsys MT6835_POWER_DOMAIN_CAM_SUBA>;
 		iommus = <&disp_iommu 0x1a7>;
 		/* camsys main gates, switched together by camsys_on */
 		camsys-clocks = <&camsys_main CLK_CAM_M_LARB13>, <&camsys_main CLK_CAM_M_LARB14>,
