@@ -1021,6 +1021,18 @@
 			#clock-cells = <1>;
 		};
 
+		camsys_main: syscon@1a000000 {
+			compatible = "mediatek,mt6835-camsys_main", "syscon";
+			reg = <0 0x1a000000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		camsys_rawa: syscon@1a04f000 {
+			compatible = "mediatek,mt6835-camsys_rawa", "syscon";
+			reg = <0 0x1a04f000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
 		dsi0: dsi@14017000 {
 			compatible = "mediatek,mt6835-dsi";
 			reg = <0 0x14017000 0 0x1000>;
@@ -1248,6 +1260,78 @@
 			compatible = "mediatek,mt6835-mminfra_config", "syscon";
 			reg = <0 0x1e800000 0 0x1000>;
 			#clock-cells = <1>;
+		};
+
+		smi_disp_common: smi@1e801000 {
+			compatible = "mediatek,mt6835-smi-common",
+				     "mediatek,smi-common", "syscon";
+			reg = <0 0x1e801000 0 0x1000>;
+			power-domains = <&scpsys MT6835_POWER_DOMAIN_MM_INFRA>;
+			clocks = <&mminfra_config CLK_MMINFRA_GCE_D>,
+				 <&mminfra_config CLK_MMINFRA_GCE_M>,
+				 <&mminfra_config CLK_MMINFRA_GCE_M>,
+				 <&mminfra_config CLK_MMINFRA_GCE_26M>;
+			clock-names = "apb", "smi", "gals0", "gals1";
+		};
+
+		smi_cam_sub_comm0: smi@1a00d000 {
+			compatible = "mediatek,mt6835-smi-sub-common",
+				     "mediatek,smi-sub-common", "syscon";
+			reg = <0 0x1a00d000 0 0x1000>;
+			mediatek,smi = <&smi_disp_common>;
+			mediatek,common-id = <7>;
+			power-domains = <&scpsys MT6835_POWER_DOMAIN_CAM_MAIN>;
+			clocks = <&camsys_main CLK_CAM_M_CAM>,
+				 <&camsys_main CLK_CAM_M_CAM>,
+				 <&camsys_main CLK_CAM_M_CAM>,
+				 <&camsys_main CLK_CAM_M_CAM>;
+			clock-names = "apb", "smi", "gals0", "gals1";
+		};
+
+		smi_larb13: larb@1a001000 {
+			compatible = "mediatek,mt6835-smi-larb", "mediatek,smi-larb";
+			reg = <0 0x1a001000 0 0x1000>;
+			mediatek,smi = <&smi_cam_sub_comm0>;
+			mediatek,larb-id = <13>;
+			power-domains = <&scpsys MT6835_POWER_DOMAIN_CAM_MAIN>;
+			clocks = <&camsys_main CLK_CAM_M_LARB13>,
+				 <&camsys_main CLK_CAM_M_LARB13>;
+			clock-names = "apb", "smi";
+		};
+
+		smi_larb14: larb@1a002000 {
+			compatible = "mediatek,mt6835-smi-larb", "mediatek,smi-larb";
+			reg = <0 0x1a002000 0 0x1000>;
+			mediatek,smi = <&smi_cam_sub_comm0>;
+			mediatek,larb-id = <14>;
+			power-domains = <&scpsys MT6835_POWER_DOMAIN_CAM_MAIN>;
+			clocks = <&camsys_main CLK_CAM_M_LARB14>,
+				 <&camsys_main CLK_CAM_M_LARB14>;
+			clock-names = "apb", "smi";
+		};
+
+		disp_iommu: iommu@1e802000 {
+			compatible = "mediatek,mt6835-disp-iommu";
+			reg = <0 0x1e802000 0 0x1000>;
+			interrupts = <GIC_SPI 278 IRQ_TYPE_LEVEL_HIGH 0>;
+			clocks = <&dispsys_config CLK_MM_SMI_IOMMU>;
+			clock-names = "bclk";
+			mediatek,larbs = <&smi_larb13 &smi_larb14>;
+			power-domains = <&scpsys MT6835_POWER_DOMAIN_MM_INFRA>;
+			#iommu-cells = <1>;
+		};
+
+		gce_m: gce@1e990000 {
+			compatible = "mediatek,mt6835-gce", "mediatek,mt8192-gce";
+			reg = <0 0x1e990000 0 0x4000>;
+			interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_HIGH 0>;
+			#mbox-cells = <2>;
+			#gce-event-cells = <1>;
+			#gce-subsys-cells = <2>;
+			power-domains = <&scpsys MT6835_POWER_DOMAIN_MM_INFRA>;
+			clocks = <&mminfra_config CLK_MMINFRA_GCE_M>;
+			clock-names = "gce";
+			status = "okay";
 		};
 	};
 	/*

@@ -81,7 +81,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	[MT6835_POWER_DOMAIN_MD] = {
 		.name = "md",
 		.sta_mask = MT6835_PWR_ACK,
-		.sta2nd_mask = MT6835_PWR_ACK_2ND,
+		.sta2nd_mask = MT6835_PWR_ACK, /* MD1_PWR_CON has only the one ACK bit */
 		.ctl_offs = 0xe00,
 		.pwr_sta_offs = 0xe00,
 		.pwr_sta2nd_offs = 0xe00,
@@ -101,8 +101,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 					MT6835_TOP_AXI_PROT_EN_EMISYS_STA_0_MD_2ND,
 					0x0c64, 0x0c68, 0x0c6c),
 		},
-		.caps = MTK_SCPD_MODEM_PWRSEQ | MTK_SCPD_EXT_BUCK_ISO |
-			MTK_SCPD_SKIP_RESET_B | MTK_SCPD_KEEP_DEFAULT_OFF,
+		.caps = MTK_SCPD_MODEM_PWRSEQ | MTK_SCPD_EXT_BUCK_ISO,
 	},
 	[MT6835_POWER_DOMAIN_CONN] = {
 		.name = "conn",
@@ -233,6 +232,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_CAM_MAIN] = {
 		.name = "cam_main",
+		.caps = MTK_SCPD_ALWAYS_ON,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe44,
@@ -251,6 +251,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_CAM_SUBA] = {
 		.name = "cam_suba",
+		.caps = MTK_SCPD_ALWAYS_ON,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe4c,

@@ -177,3 +177,4 @@ obj-$(CONFIG_COMMON_CLK_MT6835_BUS) += clk-mt6835-bus.o
 obj-$(CONFIG_COMMON_CLK_MT6835_PERI) += clk-mt6835-peri.o
 obj-$(CONFIG_COMMON_CLK_MT6835_MMSYS) += clk-mt6835-mmsys.o
 obj-$(CONFIG_COMMON_CLK_MT6835_AUDSYS) += clk-mt6835-aud.o
+obj-$(CONFIG_COMMON_CLK_MT6835_CAMSYS) += clk-mt6835-cam.o

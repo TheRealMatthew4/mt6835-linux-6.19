@@ -291,6 +291,45 @@ u64 cpu_logical_map(unsigned int cpu)
  */
 static int vegas_lk_bootmode = -1;
 
+static u8 vegas_lk_mdinfo[48] __initdata;
+static bool vegas_lk_mdinfo_ok __initdata;
+
+static void __init vegas_save_lk_mdinfo(const void *fdt)
+{
+	const u8 *p;
+	int node, len;
+
+	node = fdt_node_offset_by_compatible(fdt, -1, "mediatek,mddriver");
+	if (node < 0)
+		return;
+	p = fdt_getprop(fdt, node, "ccci,modem_info_v2", &len);
+	if (!p || len != sizeof(vegas_lk_mdinfo))
+		return;
+	memcpy(vegas_lk_mdinfo, p, len);
+	vegas_lk_mdinfo_ok = true;
+	pr_info("vegas: saved lk modem info (%d bytes)\n", len);
+}
+
+/* After the built-in DT is unflattened: give the mddriver node lk's real tag info. */
+static u8 vegas_mdinfo_keep[48];
+static void __init vegas_restore_lk_mdinfo(void)
+{
+	struct device_node *np;
+	struct property *prop;
+
+	if (!vegas_lk_mdinfo_ok)
+		return;
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+	if (!np)
+		return;
+	prop = of_find_property(np, "ccci,modem_info_v2", NULL);
+	if (!prop || prop->length != sizeof(vegas_mdinfo_keep))
+		return;
+	memcpy(vegas_mdinfo_keep, vegas_lk_mdinfo, sizeof(vegas_mdinfo_keep));
+	prop->value = vegas_mdinfo_keep;
+	pr_info("vegas: modem tag info handed to mddriver node\n");
+}
+
 static void __init vegas_save_lk_bootmode(const void *fdt)
 {
 	const u8 *p;
@@ -298,6 +337,7 @@ static void __init vegas_save_lk_bootmode(const void *fdt)
 
 	if (!fdt || fdt_check_header(fdt))
 		return;
+	vegas_save_lk_mdinfo(fdt);
 	node = fdt_path_offset(fdt, "/chosen");
 	if (node < 0)
 		return;
@@ -377,6 +417,10 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	/* Mark lk's live framebuffer no-map before paging_init so simpledrm memremap succeeds */
 	memblock_mark_nomap(0xfdf91000, 0x0206e000);
 
+	/* 64 MiB for camera DMA experiments (DT reserved-memory is read from lk's FDT only) */
+	memblock_reserve(0xc8000000, 0x04000000);
+	memblock_mark_nomap(0xc8000000, 0x04000000);
+
 	paging_init();
 
 	acpi_table_upgrade();
@@ -395,6 +439,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 				fdt_totalsize(initial_boot_params));
 		}
 		unflatten_device_tree();
+		vegas_restore_lk_mdinfo();
 	}
 
 	bootmem_init();
