@@ -163,7 +163,6 @@ static struct snd_soc_dai_link vegas_dai_links[] = {
 		.name = "I2S3",
 		.no_pcm = 1,
 		.playback_only = 1,
-		.ignore_suspend = 1,
 		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_CBC_CFC,
 		.be_hw_params_fixup = vegas_i2s_hw_params_fixup,
 		SND_SOC_DAILINK_REG(i2s3),
@@ -172,7 +171,6 @@ static struct snd_soc_dai_link vegas_dai_links[] = {
 		/* MT6377 analog codec over MTKAIF: mics now; earpiece/headset later */
 		.name = "Primary Codec",
 		.no_pcm = 1,
-		.ignore_suspend = 1,
 		.init = vegas_mt6377_init,
 		SND_SOC_DAILINK_REG(primary_codec),
 	},
@@ -248,6 +246,7 @@ static struct platform_driver vegas_sound_driver = {
 	.driver = {
 		.name = "vegas-sound",
 		.of_match_table = vegas_sound_dt_match,
+		.pm = &snd_soc_pm_ops,
 	},
 	.probe = vegas_sound_probe,
 };
