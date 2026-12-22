@@ -212,7 +212,7 @@ int mtk_afe_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
-		if (cmd == SNDRV_PCM_TRIGGER_RESUME && memif->dma_bytes)
+		if (memif->dma_bytes)
 			mtk_memif_set_addr(afe, id, memif->dma_area,
 					   memif->dma_addr, memif->dma_bytes);
 

@@ -479,7 +479,8 @@ static int panfrost_device_resume(struct device *dev)
 	/* vegas: without an OPP table (no devfreq) there is nothing to restore */
 	if ((pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) &&
 	    pfdev->pfdevfreq.opp_of_table_added) {
-		unsigned long freq = pfdev->pfdevfreq.fast_rate;
+		unsigned long freq = pfdev->pfdevfreq.current_frequency ?:
+				     pfdev->pfdevfreq.fast_rate;
 		struct dev_pm_opp *opp;
 
 		opp = dev_pm_opp_find_freq_ceil(dev, &freq);
@@ -490,16 +491,21 @@ static int panfrost_device_resume(struct device *dev)
 	}
 
 	if (pfdev->comp->pm_features & BIT(GPU_PM_CLK_DIS)) {
-		ret = clk_enable(pfdev->clock);
+		ret = clk_prepare_enable(pfdev->clock);
 		if (ret)
 			goto err_clk;
 
 		if (pfdev->bus_clock) {
-			ret = clk_enable(pfdev->bus_clock);
+			ret = clk_prepare_enable(pfdev->bus_clock);
 			if (ret)
 				goto err_bus_clk;
 		}
 	}
+
+	if (pfdev->comp->devfreq_multi_supply &&
+	    pfdev->pfdevfreq.opp_of_table_added &&
+	    pfdev->pfdevfreq.current_frequency)
+		dev_pm_opp_set_rate(dev, pfdev->pfdevfreq.current_frequency);
 
 	ret = pm_runtime_force_resume(dev);
 	if (ret)
@@ -509,10 +515,10 @@ static int panfrost_device_resume(struct device *dev)
 
 err_resume:
 	if (pfdev->comp->pm_features & BIT(GPU_PM_CLK_DIS) && pfdev->bus_clock)
-		clk_disable(pfdev->bus_clock);
+		clk_disable_unprepare(pfdev->bus_clock);
 err_bus_clk:
 	if (pfdev->comp->pm_features & BIT(GPU_PM_CLK_DIS))
-		clk_disable(pfdev->clock);
+		clk_disable_unprepare(pfdev->clock);
 err_clk:
 	if ((pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) &&
 	    pfdev->pfdevfreq.opp_of_table_added)
@@ -529,11 +535,23 @@ static int panfrost_device_suspend(struct device *dev)
 	if (ret)
 		return ret;
 
+	/* Drop VGPU/VSRAM to minimum OPP voltage while suspended */
+	if (pfdev->comp->devfreq_multi_supply &&
+	    pfdev->pfdevfreq.opp_of_table_added) {
+		unsigned long min_freq = 0;
+		struct dev_pm_opp *opp = dev_pm_opp_find_freq_ceil(dev, &min_freq);
+
+		if (!IS_ERR(opp)) {
+			dev_pm_opp_put(opp);
+			dev_pm_opp_set_rate(dev, min_freq);
+		}
+	}
+
 	if (pfdev->comp->pm_features & BIT(GPU_PM_CLK_DIS)) {
 		if (pfdev->bus_clock)
-			clk_disable(pfdev->bus_clock);
+			clk_disable_unprepare(pfdev->bus_clock);
 
-		clk_disable(pfdev->clock);
+		clk_disable_unprepare(pfdev->clock);
 	}
 
 	if ((pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) &&

@@ -110,6 +110,31 @@ static int aw99703_bl_probe(struct i2c_client *client)
 	return 0;
 }
 
+static int aw99703_bl_suspend(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	int mode;
+
+	mode = i2c_smbus_read_byte_data(client, AW99703_REG_MODE);
+	if (mode >= 0 && (mode & AW99703_MODE_BL_EN))
+		i2c_smbus_write_byte_data(client, AW99703_REG_MODE,
+					  mode & ~AW99703_MODE_BL_EN);
+	return 0;
+}
+
+static int aw99703_bl_resume(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct backlight_device *bd = i2c_get_clientdata(client);
+
+	if (bd && backlight_get_brightness(bd) > 0)
+		aw99703_bl_update_status(bd);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(aw99703_bl_pm_ops,
+				aw99703_bl_suspend, aw99703_bl_resume);
+
 static const struct of_device_id aw99703_bl_of_match[] = {
 	{ .compatible = "awinic,aw99703-bl" },
 	{ .compatible = "ktd,ktd3136" },
@@ -121,6 +146,7 @@ static struct i2c_driver aw99703_bl_driver = {
 	.driver = {
 		.name = "aw99703-bl",
 		.of_match_table = aw99703_bl_of_match,
+		.pm = pm_sleep_ptr(&aw99703_bl_pm_ops),
 	},
 	.probe = aw99703_bl_probe,
 };

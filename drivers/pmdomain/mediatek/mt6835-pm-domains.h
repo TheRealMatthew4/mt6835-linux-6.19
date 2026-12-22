@@ -160,6 +160,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_ISP_DIP1] = {
 		.name = "isp_dip1",
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe28,
@@ -178,6 +179,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_ISP_IPE] = {
 		.name = "isp_ipe",
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe2c,
@@ -196,6 +198,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_VDE0] = {
 		.name = "vde0",
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe34,
@@ -214,6 +217,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_VEN0] = {
 		.name = "ven0",
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe3c,
@@ -267,6 +271,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_CAM_SUBB] = {
 		.name = "cam_subb",
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe50,
@@ -353,7 +358,8 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 					MT6835_TOP_AXI_PROT_EN_MMSYS_STA_1_MM_PROC_2ND,
 					0x0c24, 0x0c28, 0x0c2c),
 		},
-		.caps = MTK_SCPD_SRAM_ISO | MTK_SCPD_SRAM_PDN_INVERTED,
+		.caps = MTK_SCPD_SRAM_ISO | MTK_SCPD_SRAM_PDN_INVERTED |
+			MTK_SCPD_KEEP_DEFAULT_OFF,
 	},
 	[MT6835_POWER_DOMAIN_MFG0_DORMANT] = {
 		.name = "mfg0_dormant",
