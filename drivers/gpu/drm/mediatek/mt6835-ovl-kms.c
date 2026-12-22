@@ -82,6 +82,8 @@
 #define  DSI_EN			BIT(1)
 #define DSI_MODE_CTRL		0x014
 #define DSI_CMDQ_SIZE		0x060
+#define DSI_PHY_LCCON		0x104
+#define  LC_HS_TX_EN		BIT(0)
 #define DSI_ROLLBACK_REG	0x1dc
 #define DSI_CMDQ_BASE		0xd00
 
@@ -97,7 +99,7 @@
 #define MIPITX_PLL_CON1		0x030
 #define  RG_DSI_PLL_EN		BIT(0)
 #define MIPITX_PLL_CON4		0x03c
-#define MIPITX_SW_CTRL_CON4	0x04c
+#define MIPITX_SW_CTRL_CON4	0x060
 
 struct mt6835_reg_pair {
 	u16 off;
@@ -429,7 +431,7 @@ static const struct {
 	[BLK_DSC0]	= { "dsc0",	 0x000, 0x0300 },
 	[BLK_DSI0]	= { "dsi0",	 0x000, 0x0300 },
 	[BLK_MUTEX0]	= { "mutex0",	 0x000, 0x0200 },
-	[BLK_MIPI_TX0]	= { "mipi_tx0",	 0x000, 0x0200 },
+	[BLK_MIPI_TX0]	= { "mipi_tx0",	 0x000, 0x0600 },
 	[BLK_SMI_COMM]	= { "smi_comm",	 0x100, 0x0400 },
 	[BLK_LARB0]	= { "larb0",	 0x010, 0x0400 },
 	[BLK_LARB1]	= { "larb1",	 0x010, 0x0400 },
@@ -637,10 +639,10 @@ static void mt6835_mipitx_prepare(struct mt6835_kms *kms)
 {
 	const struct mt6835_disp_blk *blk = &kms->blks[BLK_MIPI_TX0];
 	void __iomem *mipitx = blk->base;
-	u32 lane_con = mt6835_saved_val(blk, MIPITX_LANE_CON, 0x80);
 	u32 pll_pwr = mt6835_saved_val(blk, MIPITX_PLL_PWR, 0x101);
 	u32 pll_con0 = mt6835_saved_val(blk, MIPITX_PLL_CON0, 0x4f89d89d);
 	u32 pll_con1 = mt6835_saved_val(blk, MIPITX_PLL_CON1, 0x33076111);
+	u32 sw_con4 = mt6835_saved_val(blk, MIPITX_SW_CTRL_CON4, 0);
 	u32 v;
 
 	mt6835_restore_block(blk, false);
@@ -660,7 +662,8 @@ static void mt6835_mipitx_prepare(struct mt6835_kms *kms)
 	writel(pll_con1 | RG_DSI_PLL_EN, mipitx + MIPITX_PLL_CON1);
 	usleep_range(50, 100);
 
-	writel(lane_con, mipitx + MIPITX_LANE_CON);
+	if (sw_con4)
+		writel(sw_con4, mipitx + MIPITX_SW_CTRL_CON4);
 }
 
 static void mt6835_panel_init_dcs(void __iomem *dsi)
@@ -997,8 +1000,10 @@ static int mt6835_kms_resume(struct device *dev)
 			writel(0, kms->larb1 + 0x380 + i * 4);
 		}
 
-		/* Bring DSI0 up in CMD mode to send FT8725 DCS init */
+		/* Bring DSI0 up in LP CMD mode to send FT8725 DCS init */
 		mt6835_restore_block(&kms->blks[BLK_DSI0], false);
+		writel(readl(dsi + DSI_PHY_LCCON) & ~LC_HS_TX_EN,
+		       dsi + DSI_PHY_LCCON);
 		writel(0x1f0, dsi + DSI_ROLLBACK_REG);
 		writel(readl(dsi + DSI_CON_CTRL) | DSI_RESET, dsi + DSI_CON_CTRL);
 		writel(readl(dsi + DSI_CON_CTRL) & ~DSI_RESET, dsi + DSI_CON_CTRL);
@@ -1022,6 +1027,8 @@ static int mt6835_kms_resume(struct device *dev)
 		writel(kms->saved_rdma_con, kms->blks[BLK_RDMA0].base + RDMA_GLOBAL_CON);
 		writel(1, kms->blks[BLK_OVL0].base + OVL_EN);
 		writel(1, kms->regs + OVL_EN);
+		writel(readl(dsi + DSI_PHY_LCCON) | LC_HS_TX_EN,
+		       dsi + DSI_PHY_LCCON);
 		writel(kms->saved_dsi_mode, dsi + DSI_MODE_CTRL);
 		writel(kms->saved_mutex_en,
 		       kms->blks[BLK_MUTEX0].base + MUTEX0_EN);
