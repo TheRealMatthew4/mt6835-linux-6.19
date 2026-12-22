@@ -60,6 +60,11 @@
 struct mt6835_kms {
 	struct drm_device drm;
 	void __iomem *regs;
+	int irq;
+	u32 saved_inten;
+	u32 saved_l0_con;
+	u32 saved_l0_pitch;
+	u32 saved_l0_addr;
 	struct drm_plane plane;
 	struct drm_crtc crtc;
 	struct drm_encoder encoder;
@@ -327,6 +332,7 @@ static int mt6835_kms_probe(struct platform_device *pdev)
 	if (IS_ERR(kms))
 		return PTR_ERR(kms);
 	drm = &kms->drm;
+	platform_set_drvdata(pdev, drm);
 
 	kms->regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(kms->regs))
@@ -335,6 +341,7 @@ static int mt6835_kms_probe(struct platform_device *pdev)
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
+	kms->irq = irq;
 
 	/* quiesce the bootloader's OVL interrupts before the handler exists */
 	writel(0, kms->regs + OVL_INTEN);
@@ -423,6 +430,43 @@ static void mt6835_kms_shutdown(struct platform_device *pdev)
 	drm_atomic_helper_shutdown(platform_get_drvdata(pdev));
 }
 
+static int mt6835_kms_suspend(struct device *dev)
+{
+	struct drm_device *drm = dev_get_drvdata(dev);
+	struct mt6835_kms *kms = to_kms(drm);
+
+	kms->saved_inten = readl(kms->regs + OVL_INTEN);
+	kms->saved_l0_con = readl(kms->regs + OVL_L0_CON);
+	kms->saved_l0_pitch = readl(kms->regs + OVL_L0_PITCH);
+	kms->saved_l0_addr = readl(kms->regs + OVL_L0_ADDR);
+
+	writel(0, kms->regs + OVL_INTEN);
+	writel(0, kms->regs + OVL_INTSTA);
+	disable_irq(kms->irq);
+
+	return 0;
+}
+
+static int mt6835_kms_resume(struct device *dev)
+{
+	struct drm_device *drm = dev_get_drvdata(dev);
+	struct mt6835_kms *kms = to_kms(drm);
+
+	if (kms->saved_l0_addr) {
+		writel(kms->saved_l0_con, kms->regs + OVL_L0_CON);
+		writel(kms->saved_l0_pitch, kms->regs + OVL_L0_PITCH);
+		writel(kms->saved_l0_addr, kms->regs + OVL_L0_ADDR);
+	}
+	writel(0, kms->regs + OVL_INTSTA);
+	writel(kms->saved_inten, kms->regs + OVL_INTEN);
+	enable_irq(kms->irq);
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(mt6835_kms_pm_ops,
+				mt6835_kms_suspend, mt6835_kms_resume);
+
 static const struct of_device_id mt6835_kms_of_match[] = {
 	{ .compatible = "vegas,mt6835-ovl-kms" },
 	{ }
@@ -433,6 +477,7 @@ static struct platform_driver mt6835_kms_driver = {
 	.driver = {
 		.name = DRIVER_NAME,
 		.of_match_table = mt6835_kms_of_match,
+		.pm = pm_sleep_ptr(&mt6835_kms_pm_ops),
 	},
 	.probe = mt6835_kms_probe,
 	.remove = mt6835_kms_remove,

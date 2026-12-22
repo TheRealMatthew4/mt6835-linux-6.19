@@ -357,6 +357,31 @@ static void ft8725_remove(struct spi_device *spi)
 	cancel_delayed_work_sync(&ts->fw_work);
 }
 
+static int ft8725_suspend(struct device *dev)
+{
+	struct spi_device *spi = to_spi_device(dev);
+	struct ft8725_ts *ts = spi_get_drvdata(spi);
+
+	cancel_delayed_work_sync(&ts->fw_work);
+	if (ts->ready)
+		disable_irq(spi->irq);
+
+	return 0;
+}
+
+static int ft8725_resume(struct device *dev)
+{
+	struct spi_device *spi = to_spi_device(dev);
+	struct ft8725_ts *ts = spi_get_drvdata(spi);
+
+	if (ts->ready)
+		enable_irq(spi->irq);
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(ft8725_pm_ops, ft8725_suspend, ft8725_resume);
+
 static const struct of_device_id ft8725_of_match[] = {
 	{ .compatible = "focaltech,ft8725" },
 	{ .compatible = "focaltech,fts" },
@@ -368,6 +393,7 @@ static struct spi_driver ft8725_driver = {
 	.driver = {
 		.name = "focaltech-ft8725",
 		.of_match_table = ft8725_of_match,
+		.pm = pm_sleep_ptr(&ft8725_pm_ops),
 	},
 	.probe = ft8725_probe,
 	.remove = ft8725_remove,

@@ -1057,6 +1057,7 @@ static const struct panfrost_compatible mediatek_mt6835_data = {
 	.supply_names = mt6835_supplies,
 	.num_pm_domains = 2, /* DT: core0, core1 = MFG2, MFG3 */
 	.pm_domain_names = mediatek_pm_domains,
+	.pm_features = BIT(GPU_PM_CLK_DIS),
 	.devfreq_multi_supply = true,
 	.gpu_quirks = BIT(GPU_QUIRK_FORCE_AARCH64_PGTABLE),
 };
