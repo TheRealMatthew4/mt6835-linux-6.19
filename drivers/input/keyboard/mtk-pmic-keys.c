@@ -167,6 +167,7 @@ struct mtk_pmic_keys {
 	struct device *dev;
 	struct regmap *regmap;
 	struct mtk_pmic_keys_info keys[MTK_PMIC_MAX_KEY_COUNT];
+	bool suspended;
 };
 
 enum mtk_pmic_keys_lp_mode {
@@ -232,6 +233,16 @@ static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
 
 	pressed = !key_deb;
 
+	/*
+	 * The press that wakes the system is handled once the system resumes,
+	 * after its interrupt is replayed (from Haipeng Lin / xt2575-mainline).
+	 */
+	if (pressed && info->wakeup && READ_ONCE(info->keys->suspended)) {
+		dev_dbg(info->keys->dev, "dropped wakeup press, key=%d\n",
+			info->keycode);
+		return IRQ_HANDLED;
+	}
+
 	input_report_key(info->keys->input_dev, info->keycode, pressed);
 	input_sync(info->keys->input_dev);
 
@@ -286,6 +297,8 @@ static int mtk_pmic_keys_suspend(struct device *dev)
 	struct mtk_pmic_keys *keys = dev_get_drvdata(dev);
 	int index;
 
+	WRITE_ONCE(keys->suspended, true);
+
 	for (index = 0; index < MTK_PMIC_MAX_KEY_COUNT; index++) {
 		if (keys->keys[index].wakeup) {
 			enable_irq_wake(keys->keys[index].irq);
@@ -313,8 +326,17 @@ static int mtk_pmic_keys_resume(struct device *dev)
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(mtk_pmic_keys_pm_ops, mtk_pmic_keys_suspend,
-				mtk_pmic_keys_resume);
+static void mtk_pmic_keys_complete(struct device *dev)
+{
+	struct mtk_pmic_keys *keys = dev_get_drvdata(dev);
+
+	WRITE_ONCE(keys->suspended, false);
+}
+
+static const struct dev_pm_ops mtk_pmic_keys_pm_ops = {
+	SYSTEM_SLEEP_PM_OPS(mtk_pmic_keys_suspend, mtk_pmic_keys_resume)
+	.complete = pm_sleep_ptr(mtk_pmic_keys_complete),
+};
 
 static const struct of_device_id of_mtk_pmic_keys_match_tbl[] = {
 	{
