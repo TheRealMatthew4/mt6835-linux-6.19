@@ -1964,6 +1964,47 @@ static const struct mtk_composite top_composites[] = {
 		.pcwibits = MT6835_INTEGER_BITS,			\
 	}
 
+#define PLL_DIV(_id, _name, _reg, _en_reg, _en_mask, _pll_en_bit,	\
+			_pwr_reg, _flags, _rst_bar_mask,		\
+			_pd_reg, _pd_shift, _tuner_reg,			\
+			_tuner_en_reg, _tuner_en_bit,			\
+			_pcw_reg, _pcw_shift, _pcwbits, _div_table) {	\
+		.id = _id,						\
+		.name = _name,						\
+		.reg = _reg,						\
+		.en_reg = _en_reg,					\
+		.en_mask = _en_mask,					\
+		.pll_en_bit = _pll_en_bit,				\
+		.pwr_reg = _pwr_reg,					\
+		.flags = _flags,					\
+		.rst_bar_mask = _rst_bar_mask,				\
+		.fmax = MT6835_PLL_FMAX,				\
+		.fmin = MT6835_PLL_FMIN,				\
+		.pd_reg = _pd_reg,					\
+		.pd_shift = _pd_shift,					\
+		.tuner_reg = _tuner_reg,				\
+		.tuner_en_reg = _tuner_en_reg,				\
+		.tuner_en_bit = _tuner_en_bit,				\
+		.pcw_reg = _pcw_reg,					\
+		.pcw_shift = _pcw_shift,				\
+		.pcwbits = _pcwbits,					\
+		.pcwibits = MT6835_INTEGER_BITS,			\
+		.div_table = _div_table,				\
+	}
+
+/*
+ * mfgpll post-dividers by output frequency (from Haipeng Lin / xt2575-mainline):
+ * keeps the VCO well above its minimum at mid-range GPU OPPs.
+ */
+static const struct mtk_pll_div_table mfgpll_div_table[] = {
+	{ .div = 0, .freq = MT6835_PLL_FMAX },
+	{ .div = 1, .freq = 1900000000 },
+	{ .div = 2, .freq = 950000000 },
+	{ .div = 3, .freq = 475000000 },
+	{ .div = 4, .freq = 237500000 },
+	{ } /* sentinel */
+};
+
 static const struct mtk_pll_data apmixed_plls[] = {
 	PLL(CLK_APMIXED_ARMPLL_LL, "armpll_ll", ARMPLL_LL_CON0/*base*/,
 		ARMPLL_LL_CON0, 0, 0/*en*/,
@@ -2007,12 +2048,12 @@ static const struct mtk_pll_data apmixed_plls[] = {
 		MMPLL_CON1, 24/*pd*/,
 		0, 0, 0/*tuner*/,
 		MMPLL_CON1, 0, 22/*pcw*/),
-	PLL(CLK_APMIXED_MFGPLL, "mfgpll", MFGPLL_CON0/*base*/,
+	PLL_DIV(CLK_APMIXED_MFGPLL, "mfgpll", MFGPLL_CON0/*base*/,
 		MFGPLL_CON0, 0, 0/*en*/,
 		MFGPLL_CON3/*pwr*/, 0, BIT(0)/*rstb*/,
 		MFGPLL_CON1, 24/*pd*/,
 		0, 0, 0/*tuner*/,
-		MFGPLL_CON1, 0, 22/*pcw*/),
+		MFGPLL_CON1, 0, 22/*pcw*/, mfgpll_div_table),
 	PLL(CLK_APMIXED_TVDPLL, "tvdpll", TVDPLL_CON0/*base*/,
 		TVDPLL_CON0, 0, 0/*en*/,
 		TVDPLL_CON3/*pwr*/, 0, BIT(0)/*rstb*/,
