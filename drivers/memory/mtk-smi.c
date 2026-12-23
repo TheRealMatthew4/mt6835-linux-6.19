@@ -283,6 +283,13 @@ static int mtk_smi_larb_config_port_gen2_general(struct device *dev)
 	return 0;
 }
 
+/* Display/MDP OSTD table from Haipeng Lin (jimmielin / xt2575-mainline) */
+static const u8 mtk_smi_larb_mt6835_ostd[][SMI_LARB_PORT_NR_MAX] = {
+	[0] = {0x2, 0x48, 0x10, 0x8, 0x26,},	/* display */
+	[1] = {0x2, 0x24, 0x8, 0x1, 0x26,},	/* display */
+	[2] = {0x2, 0x4, 0x4, 0x1,},		/* MDP */
+};
+
 static const u8 mtk_smi_larb_mt6893_ostd[][SMI_LARB_PORT_NR_MAX] = {
 	[0] = {0x2, 0x6, 0x2, 0x2, 0x2, 0x28, 0x18, 0x18, 0x1, 0x1, 0x1, 0x8,
 	       0x8, 0x1, 0x3f},
@@ -500,7 +507,8 @@ static const struct mtk_smi_larb_gen mtk_smi_larb_mt6779 = {
 
 static const struct mtk_smi_larb_gen mtk_smi_larb_mt6835 = {
 	.config_port                = mtk_smi_larb_config_port_gen2_general,
-	.flags_general	            = MTK_SMI_FLAG_SLEEP_CTL,
+	.flags_general	            = MTK_SMI_FLAG_THRT_UPDATE | MTK_SMI_FLAG_SW_FLAG,
+	.ostd		            = mtk_smi_larb_mt6835_ostd,
 };
 
 static const struct mtk_smi_larb_gen mtk_smi_larb_mt6893 = {
@@ -780,7 +788,9 @@ static const struct mtk_smi_common_plat mtk_smi_common_mt6795 = {
 static const struct mtk_smi_common_plat mtk_smi_common_mt6835 = {
 	.type     = MTK_SMI_GEN2,
 	.has_gals = true,
-	.bus_sel  = F_MMU1_LARB(7),
+	.bus_sel  = F_MMU1_LARB(1) | F_MMU1_LARB(3) | F_MMU1_LARB(6) |
+		    F_MMU1_LARB(7),
+	.init     = mtk_smi_common_mt8195_init,
 };
 
 static const struct mtk_smi_common_plat mtk_smi_common_mt6893 = {
