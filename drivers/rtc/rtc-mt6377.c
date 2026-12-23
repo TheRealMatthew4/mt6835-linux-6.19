@@ -6,6 +6,7 @@
  * MediaTek GPL mt6685-rtc.h / rtc-mt6685.c and stock dtbo_00 mt6377_rtc.
  */
 
+#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
@@ -50,13 +51,48 @@
 #define MT6377_RTC_MIN_YEAR_OFFSET	(MT6377_RTC_MIN_YEAR - MT6377_RTC_BASE_YEAR)
 #define MT6377_RTC_COUNT		7
 
+/* SCK_TOP_CKPDN_CON0_L and its set/clear registers (from Haipeng Lin / xt2575-mainline) */
+#define MT6377_SCK_TOP_CKPDN_CON0_L	0x514
+#define MT6377_SCK_TOP_CKPDN_CON0_L_SET	0x515
+#define MT6377_SCK_TOP_CKPDN_CON0_L_CLR	0x516
+#define MT6377_SCK_TOP_CKPDN_32K	BIT(5)
+#define MT6377_SCK_TOP_CKPDN_MCLK	BIT(4)
+
 struct mt6377_rtc {
 	struct rtc_device *rtc_dev;
 	struct regmap *regmap;
 	struct mutex lock;
 	u32 addr_base;
+	unsigned int ckpdn_gated;
 	int irq;
 };
+
+/*
+ * Ungate the RTC 32 kHz and main clocks around writes, and re-gate only
+ * whichever were gated before (from Haipeng Lin / xt2575-mainline).
+ */
+static void mt6377_rtc_clk_ungate(struct mt6377_rtc *rtc)
+{
+	unsigned int val = 0;
+
+	if (regmap_read(rtc->regmap, MT6377_SCK_TOP_CKPDN_CON0_L, &val))
+		val = MT6377_SCK_TOP_CKPDN_32K | MT6377_SCK_TOP_CKPDN_MCLK;
+	rtc->ckpdn_gated = val & (MT6377_SCK_TOP_CKPDN_32K | MT6377_SCK_TOP_CKPDN_MCLK);
+	if (!rtc->ckpdn_gated)
+		return;
+
+	regmap_write(rtc->regmap, MT6377_SCK_TOP_CKPDN_CON0_L_CLR, rtc->ckpdn_gated);
+	mdelay(1);
+}
+
+static void mt6377_rtc_clk_restore(struct mt6377_rtc *rtc)
+{
+	if (!rtc->ckpdn_gated)
+		return;
+
+	regmap_write(rtc->regmap, MT6377_SCK_TOP_CKPDN_CON0_L_SET, rtc->ckpdn_gated);
+	mdelay(1);
+}
 
 static int mt6377_rtc_read16(struct mt6377_rtc *rtc, u32 offset, u16 *val)
 {
@@ -150,6 +186,7 @@ static int mt6377_rtc_read_time(struct device *dev, struct rtc_time *tm)
 	tm->tm_year += MT6377_RTC_MIN_YEAR_OFFSET;
 	tm->tm_mon--;
 out:
+	mt6377_rtc_clk_restore(rtc);
 	mutex_unlock(&rtc->lock);
 	return ret;
 }
@@ -168,9 +205,11 @@ static int mt6377_rtc_set_time(struct device *dev, struct rtc_time *tm)
 	buf[12] = (tm->tm_year - MT6377_RTC_MIN_YEAR_OFFSET) & MT6377_RTC_TC_YEA_MASK;
 
 	mutex_lock(&rtc->lock);
+	mt6377_rtc_clk_ungate(rtc);
 	ret = mt6377_rtc_bulk_write(rtc, MT6377_RTC_TC_SEC, buf, sizeof(buf));
 	if (!ret)
 		ret = mt6377_rtc_write_trigger(rtc);
+	mt6377_rtc_clk_restore(rtc);
 	mutex_unlock(&rtc->lock);
 
 	return ret;
@@ -201,6 +240,7 @@ static int mt6377_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alm)
 	tm->tm_mon  = (buf[10] & MT6377_RTC_TC_MTH_MASK) - 1;
 	tm->tm_year = (buf[12] & MT6377_RTC_TC_YEA_MASK) + MT6377_RTC_MIN_YEAR_OFFSET;
 out:
+	mt6377_rtc_clk_restore(rtc);
 	mutex_unlock(&rtc->lock);
 	return ret;
 }
@@ -214,6 +254,7 @@ static int mt6377_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
 	int ret;
 
 	mutex_lock(&rtc->lock);
+	mt6377_rtc_clk_ungate(rtc);
 	ret = mt6377_rtc_bulk_read(rtc, MT6377_RTC_AL_SEC, buf, sizeof(buf));
 	if (ret)
 		goto out;
@@ -242,6 +283,7 @@ static int mt6377_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
 	if (!ret)
 		ret = mt6377_rtc_write_trigger(rtc);
 out:
+	mt6377_rtc_clk_restore(rtc);
 	mutex_unlock(&rtc->lock);
 	return ret;
 }
@@ -249,13 +291,21 @@ out:
 static irqreturn_t mt6377_rtc_irq_handler(int irq, void *data)
 {
 	struct mt6377_rtc *rtc = data;
-	u16 irqsta = 0;
+	u16 irqsta = 0, irqen = 0;
 
 	if (mt6377_rtc_read16(rtc, MT6377_RTC_IRQ_STA, &irqsta))
 		return IRQ_NONE;
 
 	if (irqsta & MT6377_RTC_IRQ_STA_AL) {
 		rtc_update_irq(rtc->rtc_dev, 1, RTC_IRQF | RTC_AF);
+		mutex_lock(&rtc->lock);
+		mt6377_rtc_clk_ungate(rtc);
+		if (!mt6377_rtc_read16(rtc, MT6377_RTC_IRQ_EN, &irqen) &&
+		    !mt6377_rtc_write16(rtc, MT6377_RTC_IRQ_EN,
+					irqen & ~MT6377_RTC_IRQ_EN_AL))
+			mt6377_rtc_write_trigger(rtc);
+		mt6377_rtc_clk_restore(rtc);
+		mutex_unlock(&rtc->lock);
 		return IRQ_HANDLED;
 	}
 
