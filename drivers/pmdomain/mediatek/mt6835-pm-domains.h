@@ -287,6 +287,8 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_DISP] = {
 		.name = "disp",
+		/* DISP power-off loses EL3/LARB DMA state on OVL1_2L until full SMI/IOMMU/ATF restore */
+		.caps = MTK_SCPD_ALWAYS_ON,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe64,
@@ -305,6 +307,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6835[] = {
 	},
 	[MT6835_POWER_DOMAIN_MM_INFRA] = {
 		.name = "mm_infra",
+		.caps = MTK_SCPD_ALWAYS_ON,
 		.sta_mask = MT6835_PWR_ACK,
 		.sta2nd_mask = MT6835_PWR_ACK_2ND,
 		.ctl_offs = 0xe6c,
