@@ -801,11 +801,37 @@ err_unlock:
 	return ret;
 }
 
+/*
+ * Vegas (MT6835): the GenieZone hypervisor owns the page table of the
+ * multimedia IOMMU (PT_BASE is write-locked to 0x7ed00000) and only maps
+ * ranges 1:1 on request (SMC 0xbb00ffa5/0xbb00ffa7). The display scanout
+ * driver therefore uses an identity domain: DMA addresses are physical,
+ * and its larb ports keep MMU_EN=1 so the hypervisor's mapping applies.
+ */
+static bool mtk_iommu_is_hyp_display(struct mtk_iommu_data *data,
+				     struct device *dev)
+{
+	return MTK_IOMMU_HAS_FLAG(data->plat_data, HYPMMU_EN) &&
+	       of_device_is_compatible(dev->of_node, "vegas,mt6835-ovl-kms");
+}
+
+static int mtk_iommu_def_domain_type(struct device *dev)
+{
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev);
+
+	if (data && mtk_iommu_is_hyp_display(data, dev))
+		return IOMMU_DOMAIN_IDENTITY;
+	return 0;
+}
+
 static int mtk_iommu_identity_attach(struct iommu_domain *identity_domain,
 				     struct device *dev,
 				     struct iommu_domain *old)
 {
 	struct mtk_iommu_data *data = dev_iommu_priv_get(dev);
+
+	if (mtk_iommu_is_hyp_display(data, dev))
+		return mtk_iommu_config(data, dev, true, 0);
 
 	if (old == identity_domain || !old)
 		return 0;
@@ -997,6 +1023,10 @@ static struct iommu_group *mtk_iommu_device_group(struct device *dev)
 	if (!data)
 		return ERR_PTR(-ENODEV);
 
+	/* Keep the hypervisor-mapped display out of the camera's DMA group */
+	if (mtk_iommu_is_hyp_display(c_data, dev))
+		return generic_device_group(dev);
+
 	groupid = mtk_iommu_get_group_id(dev, data->plat_data);
 	if (groupid < 0)
 		return ERR_PTR(groupid);
@@ -1073,6 +1103,7 @@ static const struct iommu_ops mtk_iommu_ops = {
 	.identity_domain = &mtk_iommu_identity_domain,
 	.domain_alloc_paging = mtk_iommu_domain_alloc_paging,
 	.probe_device	= mtk_iommu_probe_device,
+	.def_domain_type = mtk_iommu_def_domain_type,
 	.release_device	= mtk_iommu_release_device,
 	.device_group	= mtk_iommu_device_group,
 	.of_xlate	= mtk_iommu_of_xlate,
@@ -1547,10 +1578,10 @@ static int __maybe_unused mtk_iommu_runtime_resume(struct device *dev)
 	}
 
 	/*
-	 * Uppon first resume, only enable the clk and return, since the values of the
+	 * Upon first resume, only enable the clk and return, since the values of the
 	 * registers are not yet set.
 	 */
-	if (!reg->wr_len_ctrl)
+	if (!reg->wr_len_ctrl && !reg->ctrl_reg)
 		return 0;
 
 	base = data->bank[i].base;
@@ -1933,9 +1964,8 @@ static const struct mtk_iommu_plat_data mt8365_data = {
 
 static const struct mtk_iommu_plat_data mt6835_data_mm = {
 	.m4u_plat       = M4U_MT6835,
-	.flags          = HAS_BCLK | HAS_SUB_COMM_3BITS | OUT_ORDER_WR_EN |
-			  WR_THROT_EN | IOVA_34_EN | MTK_IOMMU_TYPE_MM |
-			  PGTABLE_PA_35_EN,
+	.flags          = HAS_SUB_COMM_3BITS | OUT_ORDER_WR_EN |
+			  IOVA_34_EN | MTK_IOMMU_TYPE_MM | HYPMMU_EN,
 	.larbid_remap   = {{0}, {1}, {2}, {3}, {4}, {5}, {6},
 			   {MTK_INVALID_LARBID, 13, 14}},
 	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,

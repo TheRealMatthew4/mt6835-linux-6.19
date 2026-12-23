@@ -15,6 +15,7 @@
  */
 
 #include <linux/aperture.h>
+#include <linux/arm-smccc.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
@@ -22,11 +23,14 @@
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/iommu.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
+#include <linux/workqueue.h>
 
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic.h>
@@ -54,6 +58,8 @@
 #define OVL_INTSTA		0x008
 #define  OVL_INT_FME_CPL	BIT(1)
 #define OVL_EN			0x00c
+#define OVL_SRC_CON		0x02c
+#define  OVL_SRC_CON_L0_EN	BIT(0)
 #define OVL_L0_CON		0x030
 #define  L_CON_AEN		BIT(8)
 #define OVL_L0_SRC_SIZE		0x038
@@ -152,6 +158,8 @@ enum {
 	NUM_DISP_BLKS
 };
 
+#define MT6835_HYPMMU_MAX_RANGES	8
+
 struct mt6835_kms {
 	struct drm_device drm;
 	struct device *dev;
@@ -177,6 +185,15 @@ struct mt6835_kms {
 	struct gpio_desc *biasn_gpio;
 	struct i2c_client *bias_i2c;
 	bool stage2_ready;
+	bool hyp_inited;
+	int nr_hyp_ranges;
+	int next_hyp_range;
+	struct {
+		u64 start;
+		u64 end;
+	} hyp_ranges[MT6835_HYPMMU_MAX_RANGES];
+	bool hw_active;
+	struct delayed_work init_work;
 	struct drm_plane plane;
 	struct drm_crtc crtc;
 	struct drm_encoder encoder;
@@ -223,6 +240,49 @@ static int mt6835_plane_atomic_check(struct drm_plane *plane,
 						   false, false);
 }
 
+/*
+ * The GenieZone hypervisor owns the multimedia IOMMU page table; it maps
+ * physical ranges 1:1 on request. SMC sequence found by the camera port
+ * (0xbb00ffa4 init, 0xbb00ffa5 range, 0xbb00ffa7 sync_map); the display
+ * uses it the same way, on an identity domain, so every scanout buffer
+ * must be mapped before OVL1_2L fetches it.
+ */
+static void mt6835_hypmmu_sync(struct mt6835_kms *kms, u64 start, u64 end)
+{
+	struct arm_smccc_res res;
+
+	arm_smccc_smc(0xbb00ffa5, start >> 12, end >> 12, 0, 0, 0, 0, 0, &res);
+	arm_smccc_smc(0xbb00ffa7, start, end, 0, 0, 0, 0, 0, &res);
+}
+
+static void mt6835_hypmmu_map(struct mt6835_kms *kms, dma_addr_t addr,
+			      size_t size)
+{
+	u64 start = addr & PAGE_MASK;
+	u64 end = PAGE_ALIGN(addr + size);
+	struct arm_smccc_res res;
+	int i;
+
+	for (i = 0; i < kms->nr_hyp_ranges; i++)
+		if (start >= kms->hyp_ranges[i].start &&
+		    end <= kms->hyp_ranges[i].end)
+			return;
+
+	if (!kms->hyp_inited) {
+		arm_smccc_smc(0xbb00ffa4, 0, 0, 0, 0, 0, 0, 0, &res);
+		kms->hyp_inited = true;
+	}
+	mt6835_hypmmu_sync(kms, start, end);
+
+	i = kms->next_hyp_range;
+	kms->hyp_ranges[i].start = start;
+	kms->hyp_ranges[i].end = end;
+	kms->next_hyp_range = (i + 1) % MT6835_HYPMMU_MAX_RANGES;
+	if (kms->nr_hyp_ranges < MT6835_HYPMMU_MAX_RANGES)
+		kms->nr_hyp_ranges++;
+	dev_info(kms->dev, "hyp-mmu mapped 1:1 0x%llx..0x%llx\n", start, end);
+}
+
 static void mt6835_plane_atomic_update(struct drm_plane *plane,
 				       struct drm_atomic_state *state)
 {
@@ -247,7 +307,14 @@ static void mt6835_plane_atomic_update(struct drm_plane *plane,
 		writel((v & ~0xffffU) | (fb->pitches[0] & 0xffff),
 		       kms->regs + OVL_L0_PITCH);
 
+	if (device_iommu_mapped(kms->dev))
+		mt6835_hypmmu_map(kms, addr, (size_t)fb->pitches[0] * fb->height);
+
 	writel(lower_32_bits(addr), kms->regs + OVL_L0_ADDR);
+
+	v = readl(kms->regs + OVL_SRC_CON);
+	if (!(v & OVL_SRC_CON_L0_EN))
+		writel(v | OVL_SRC_CON_L0_EN, kms->regs + OVL_SRC_CON);
 }
 
 static const struct drm_plane_helper_funcs mt6835_plane_helper_funcs = {
@@ -490,6 +557,10 @@ static int mt6835_snapshot_blocks(struct mt6835_kms *kms,
 		blk->name = mt6835_blk_desc[i].name;
 		blk->start = mt6835_blk_desc[i].start;
 		blk->end = mt6835_blk_desc[i].end;
+
+		if (device_iommu_mapped(dev) &&
+		    (i == BLK_SMI_COMM || i == BLK_LARB0 || i == BLK_LARB1))
+			continue;
 
 		if (i == BLK_OVL1_2L) {
 			blk->base = kms->regs;
@@ -839,6 +910,69 @@ static int mt6835_panel_init_dcs(void __iomem *dsi)
 	return ok;
 }
 
+static void mt6835_stage2_hw_off(struct mt6835_kms *kms);
+static void mt6835_stage2_hw_on(struct mt6835_kms *kms, bool log_resume);
+
+/*
+ * LK leaves display LARBs in untranslated bypass; cycling DISP once
+ * after probe() returns (so really_probe()'s supplier runtime-PM ref on
+ * 14022000.larb has been released) switches them to IOMMU translation in
+ * TF-A before DRM registration (idea from Haipeng Lin / xt2575-mainline).
+ */
+static void mt6835_kms_init_work(struct work_struct *work)
+{
+	struct mt6835_kms *kms = container_of(work, struct mt6835_kms,
+					      init_work.work);
+	struct device *dev = kms->dev;
+	int ret;
+
+	if (dev->pm_domain) {
+		struct generic_pm_domain *genpd = pd_to_genpd(dev->pm_domain);
+
+		if (genpd && genpd->power_off && genpd->power_on) {
+			ret = genpd->power_off(genpd);
+			if (ret) {
+				dev_err(dev, "init_work: DISP power_off failed: %d\n",
+					ret);
+			} else {
+				ret = genpd->power_on(genpd);
+				if (ret)
+					dev_err(dev, "init_work: DISP power_on failed: %d\n",
+						ret);
+				else
+					dev_info(dev, "init_work: DISP hardware power-cycled\n");
+			}
+		}
+	}
+
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret) {
+		dev_err(dev, "init_work: pm_runtime_resume_and_get failed: %d\n",
+			ret);
+		return;
+	}
+	ret = clk_bulk_prepare_enable(ARRAY_SIZE(kms->clks), kms->clks);
+	if (ret) {
+		dev_err(dev, "init_work: clk_bulk_prepare_enable failed: %d\n",
+			ret);
+		pm_runtime_put_sync(dev);
+		return;
+	}
+
+	mt6835_stage2_hw_on(kms, false);
+	kms->hw_active = true;
+	dev_info(dev, "DISP cycled into IOMMU translation mode\n");
+
+	ret = drm_dev_register(&kms->drm, 0);
+	if (ret) {
+		dev_err(dev, "init_work: drm_dev_register failed: %d\n", ret);
+		return;
+	}
+	drm_client_setup(&kms->drm, NULL);
+	dev_info(dev, "scanout takeover ready (OVL1_2L L0, %dx%d@%d)\n", PANEL_W,
+		 PANEL_H, drm_mode_vrefresh(&mt6835_mode));
+}
+
 static int mt6835_kms_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -847,6 +981,14 @@ static int mt6835_kms_probe(struct platform_device *pdev)
 	struct mt6835_kms *kms;
 	struct drm_device *drm;
 	int irq, ret;
+
+	/*
+	 * Wait for disp_iommu to finish binding (even past deferred_probe_timeout
+	 * while camera LARB clocks load as modules) so we never probe unmapped.
+	 */
+	if (of_property_present(dev->of_node, "iommus") &&
+	    !device_iommu_mapped(dev))
+		return -EPROBE_DEFER;
 
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 	if (ret)
@@ -857,6 +999,8 @@ static int mt6835_kms_probe(struct platform_device *pdev)
 		return PTR_ERR(kms);
 	kms->dev = dev;
 	drm = &kms->drm;
+	INIT_DELAYED_WORK(&kms->init_work, mt6835_kms_init_work);
+	kms->hw_active = true;
 	platform_set_drvdata(pdev, drm);
 
 	kms->regs = devm_platform_ioremap_resource(pdev, 0);
@@ -935,6 +1079,10 @@ static int mt6835_kms_probe(struct platform_device *pdev)
 	kms->saved_mminfra_cg1 = readl(kms->mminfra_cfg + 0x110);
 	kms->stage2_ready = true;
 
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	if (ret)
+		dev_warn(dev, "32-bit DMA mask failed: %d\n", ret);
+
 	/* kick the firmware framebuffer (simpledrm) off the display */
 	np = of_parse_phandle(dev->of_node, "memory-region", 0);
 	if (np) {
@@ -995,6 +1143,15 @@ static int mt6835_kms_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	if (device_iommu_mapped(dev)) {
+		mt6835_stage2_hw_off(kms);
+		clk_bulk_disable_unprepare(ARRAY_SIZE(kms->clks), kms->clks);
+		pm_runtime_put_sync(dev);
+		kms->hw_active = false;
+		schedule_delayed_work(&kms->init_work, msecs_to_jiffies(50));
+		return 0;
+	}
+
 	ret = drm_dev_register(drm, 0);
 	if (ret)
 		return ret;
@@ -1010,12 +1167,15 @@ static void mt6835_kms_remove(struct platform_device *pdev)
 	struct drm_device *drm = platform_get_drvdata(pdev);
 	struct mt6835_kms *kms = to_kms(drm);
 
+	cancel_delayed_work_sync(&kms->init_work);
 	drm_dev_unplug(drm);
 	drm_atomic_helper_shutdown(drm);
 	if (kms->bias_i2c)
 		put_device(&kms->bias_i2c->dev);
-	clk_bulk_disable_unprepare(ARRAY_SIZE(kms->clks), kms->clks);
-	pm_runtime_put_sync(&pdev->dev);
+	if (kms->hw_active) {
+		clk_bulk_disable_unprepare(ARRAY_SIZE(kms->clks), kms->clks);
+		pm_runtime_put_sync(&pdev->dev);
+	}
 }
 
 static void mt6835_kms_shutdown(struct platform_device *pdev)
@@ -1023,25 +1183,11 @@ static void mt6835_kms_shutdown(struct platform_device *pdev)
 	drm_atomic_helper_shutdown(platform_get_drvdata(pdev));
 }
 
-static int mt6835_kms_suspend(struct device *dev)
+static void mt6835_stage2_hw_off(struct mt6835_kms *kms)
 {
-	struct drm_device *drm = dev_get_drvdata(dev);
-	struct mt6835_kms *kms = to_kms(drm);
 	void __iomem *dsi = kms->blks[BLK_DSI0].base;
 	static const u8 disp_off = 0x28;
 	static const u8 sleep_in = 0x10;
-
-	kms->saved_inten = readl(kms->regs + OVL_INTEN);
-	kms->saved_l0_con = readl(kms->regs + OVL_L0_CON);
-	kms->saved_l0_pitch = readl(kms->regs + OVL_L0_PITCH);
-	kms->saved_l0_addr = readl(kms->regs + OVL_L0_ADDR);
-
-	writel(0, kms->regs + OVL_INTEN);
-	writel(0, kms->regs + OVL_INTSTA);
-	disable_irq(kms->irq);
-
-	if (!kms->stage2_ready)
-		return 0;
 
 	/* Stop upstream engines so DISP AXI/SMI transactions quiesce */
 	writel(0, kms->blks[BLK_MUTEX0].base + MUTEX0_EN);
@@ -1072,9 +1218,149 @@ static int mt6835_kms_suspend(struct device *dev)
 	gpiod_set_value_cansleep(kms->biasp_gpio, 0);
 
 	mt6835_mipitx_unprepare(kms->blks[BLK_MIPI_TX0].base);
+}
+
+static void mt6835_stage2_hw_on(struct mt6835_kms *kms, bool log_resume)
+{
+	struct device *dev = kms->dev;
+	void __iomem *dsi = kms->blks[BLK_DSI0].base;
+	bool sleepout_ok;
+	int dcs_ok;
+	int i;
+
+	/* Restore MMINFRA_CONFIG CG0/CG1 and MMSYS clock gates/routing */
+	writel(~kms->saved_mminfra_cg0, kms->mminfra_cfg + 0x108);
+	writel(kms->saved_mminfra_cg0, kms->mminfra_cfg + 0x104);
+	writel(~kms->saved_mminfra_cg1, kms->mminfra_cfg + 0x118);
+	writel(kms->saved_mminfra_cg1, kms->mminfra_cfg + 0x114);
+	mt6835_restore_block(&kms->blks[BLK_MMSYS], true);
+
+	if (device_iommu_mapped(dev)) {
+		int r;
+
+		/* LK's boot framebuffer is what we restore first */
+		if (kms->saved_l0_addr)
+			mt6835_hypmmu_map(kms, kms->saved_l0_addr,
+					  (size_t)(kms->saved_l0_pitch & 0xffff) *
+					  PANEL_H);
+		/* the hypervisor mapping may be lost over an MM_INFRA cycle */
+		for (r = 0; r < kms->nr_hyp_ranges; r++)
+			mt6835_hypmmu_sync(kms, kms->hyp_ranges[r].start,
+					   kms->hyp_ranges[r].end);
+	}
+
+	/*
+	 * When attached to disp_iommu, mtk-smi owns SMI_COMMON/LARB0/LARB1
+	 * and programs MMU_EN=1 on runtime resume; otherwise restore bypass.
+	 */
+	if (!device_iommu_mapped(dev)) {
+		mt6835_restore_block(&kms->blks[BLK_SMI_COMM], false);
+		mt6835_restore_block(&kms->blks[BLK_LARB0], false);
+		mt6835_restore_block(&kms->blks[BLK_LARB1], false);
+		for (i = 0; i < 16; i++) {
+			writel(0, kms->larb0 + 0x380 + i * 4);
+			writel(0, kms->larb1 + 0x380 + i * 4);
+		}
+	}
+
+	/* Prepare MIPI_TX0 PLL and exit DSI0 ULPS -> LP-11 before panel reset */
+	mt6835_mipitx_prepare(kms);
+	mt6835_restore_block(&kms->blks[BLK_DSI0], false);
+	writel(0x1f0, dsi + DSI_ROLLBACK_REG);
+	writel(readl(dsi + DSI_SHADOW_DEBUG) | DSI_BYPASS_SHADOW,
+	       dsi + DSI_SHADOW_DEBUG);
+	writel(readl(dsi + DSI_CON_CTRL) | DSI_EN, dsi + DSI_CON_CTRL);
+	writel(readl(dsi + DSI_PHY_LCCON) & ~LC_HS_TX_EN,
+	       dsi + DSI_PHY_LCCON);
+	writel(0, dsi + DSI_MODE_CTRL);
+
+	sleepout_ok = mt6835_dsi_exit_ulps(dsi, kms->blks[BLK_MIPI_TX0].base);
+
+	/* OCP2138 bias on (ENP -> ENN) + panel reset pulse + FT8725 DCS init */
+	gpiod_set_value_cansleep(kms->reset_gpio, 0);
+	usleep_range(5000, 6000);
+	gpiod_set_value_cansleep(kms->biasp_gpio, 1);
+	usleep_range(1000, 2000);
+	gpiod_set_value_cansleep(kms->biasn_gpio, 1);
+	usleep_range(5000, 6000);
+
+	if (kms->bias_i2c) {
+		i2c_smbus_write_byte_data(kms->bias_i2c, 0x00, 0x0f);
+		i2c_smbus_write_byte_data(kms->bias_i2c, 0x01, 0x0f);
+		i2c_smbus_write_byte_data(kms->bias_i2c, 0x03, 0x33);
+	}
+
+	gpiod_set_value_cansleep(kms->reset_gpio, 1);
+	usleep_range(1000, 2000);
+	gpiod_set_value_cansleep(kms->reset_gpio, 0);
+	usleep_range(1000, 2000);
+	gpiod_set_value_cansleep(kms->reset_gpio, 1);
+	usleep_range(10000, 12000);
+
+	dcs_ok = mt6835_panel_init_dcs(dsi);
+	if (log_resume) {
+		u32 pwr = mt6835_dsi_dcs_read_reg(dsi, 0x0a);
+
+		dev_info(dev, "stage2 resume: sleepout=%d dcs_ok=%d/16 pwr=0x%08x\n",
+			 sleepout_ok, dcs_ok, pwr);
+	}
+
+	/* Restore display pipeline config registers (engines still disabled) */
+	for (i = BLK_OVL1_2L; i <= BLK_DSC0; i++)
+		mt6835_restore_block(&kms->blks[i], false);
+
+	if (device_iommu_mapped(dev))
+		/* Disable LK's leftover OVL0 local DMA layer (unmapped physical addr) */
+		writel(0, kms->blks[BLK_OVL0].base + OVL_SRC_CON);
+
+	if (kms->saved_l0_addr) {
+		writel(kms->saved_l0_con, kms->regs + OVL_L0_CON);
+		writel(kms->saved_l0_pitch, kms->regs + OVL_L0_PITCH);
+		writel(kms->saved_l0_addr, kms->regs + OVL_L0_ADDR);
+	} else {
+		/* Keep L0 disabled until first IOMMU-mapped atomic_update() */
+		writel(readl(kms->regs + OVL_SRC_CON) & ~OVL_SRC_CON_L0_EN,
+		       kms->regs + OVL_SRC_CON);
+	}
+
+	/* Restore MUTEX0 config, then enable engines downstream-to-upstream */
+	mt6835_restore_block(&kms->blks[BLK_MUTEX0], false);
+	writel(kms->saved_dsc_con, kms->blks[BLK_DSC0].base + 0x000);
+	writel(kms->saved_rdma_con, kms->blks[BLK_RDMA0].base + RDMA_GLOBAL_CON);
+	writel(1, kms->blks[BLK_OVL0].base + OVL_EN);
+	writel(1, kms->regs + OVL_EN);
+	writel(readl(dsi + DSI_PHY_LCCON) | LC_HS_TX_EN,
+	       dsi + DSI_PHY_LCCON);
+	writel(kms->saved_dsi_mode, dsi + DSI_MODE_CTRL);
+	writel(kms->saved_mutex_en,
+	       kms->blks[BLK_MUTEX0].base + MUTEX0_EN);
+	writel(0, dsi + DSI_START);
+	writel(1, dsi + DSI_START);
+}
+
+static int mt6835_kms_suspend(struct device *dev)
+{
+	struct drm_device *drm = dev_get_drvdata(dev);
+	struct mt6835_kms *kms = to_kms(drm);
+
+	flush_delayed_work(&kms->init_work);
+
+	kms->saved_inten = readl(kms->regs + OVL_INTEN);
+	kms->saved_l0_con = readl(kms->regs + OVL_L0_CON);
+	kms->saved_l0_pitch = readl(kms->regs + OVL_L0_PITCH);
+	kms->saved_l0_addr = readl(kms->regs + OVL_L0_ADDR);
+
+	writel(0, kms->regs + OVL_INTEN);
+	writel(0, kms->regs + OVL_INTSTA);
+	disable_irq(kms->irq);
+
+	if (!kms->stage2_ready)
+		return 0;
+
+	mt6835_stage2_hw_off(kms);
 
 	clk_bulk_disable_unprepare(ARRAY_SIZE(kms->clks), kms->clks);
-	pm_runtime_force_suspend(dev);
+	pm_runtime_put_sync(dev);
 
 	return 0;
 }
@@ -1083,11 +1369,10 @@ static int mt6835_kms_resume(struct device *dev)
 {
 	struct drm_device *drm = dev_get_drvdata(dev);
 	struct mt6835_kms *kms = to_kms(drm);
-	void __iomem *dsi = kms->blks[BLK_DSI0].base;
-	int i, ret;
+	int ret;
 
 	if (kms->stage2_ready) {
-		ret = pm_runtime_force_resume(dev);
+		ret = pm_runtime_resume_and_get(dev);
 		if (ret)
 			return ret;
 
@@ -1097,90 +1382,7 @@ static int mt6835_kms_resume(struct device *dev)
 			return ret;
 		}
 
-		/* Restore MMINFRA_CONFIG CG0/CG1 and MMSYS clock gates/routing */
-		writel(~kms->saved_mminfra_cg0, kms->mminfra_cfg + 0x108);
-		writel(kms->saved_mminfra_cg0, kms->mminfra_cfg + 0x104);
-		writel(~kms->saved_mminfra_cg1, kms->mminfra_cfg + 0x118);
-		writel(kms->saved_mminfra_cg1, kms->mminfra_cfg + 0x114);
-		mt6835_restore_block(&kms->blks[BLK_MMSYS], true);
-
-		/* Restore SMI_COMMON, LARB0, LARB1 and clear MMU_EN=0 bypass */
-		mt6835_restore_block(&kms->blks[BLK_SMI_COMM], false);
-		mt6835_restore_block(&kms->blks[BLK_LARB0], false);
-		mt6835_restore_block(&kms->blks[BLK_LARB1], false);
-		for (i = 0; i < 16; i++) {
-			writel(0, kms->larb0 + 0x380 + i * 4);
-			writel(0, kms->larb1 + 0x380 + i * 4);
-		}
-
-		/* Prepare MIPI_TX0 PLL and exit DSI0 ULPS -> LP-11 before panel reset */
-		mt6835_mipitx_prepare(kms);
-		mt6835_restore_block(&kms->blks[BLK_DSI0], false);
-		writel(0x1f0, dsi + DSI_ROLLBACK_REG);
-		writel(readl(dsi + DSI_SHADOW_DEBUG) | DSI_BYPASS_SHADOW,
-		       dsi + DSI_SHADOW_DEBUG);
-		writel(readl(dsi + DSI_CON_CTRL) | DSI_EN, dsi + DSI_CON_CTRL);
-		writel(readl(dsi + DSI_PHY_LCCON) & ~LC_HS_TX_EN,
-		       dsi + DSI_PHY_LCCON);
-		writel(0, dsi + DSI_MODE_CTRL);
-		{
-			bool sleepout_ok = mt6835_dsi_exit_ulps(dsi,
-						kms->blks[BLK_MIPI_TX0].base);
-			int dcs_ok;
-
-			/* OCP2138 bias on (ENP -> ENN) + panel reset pulse + FT8725 DCS init */
-			gpiod_set_value_cansleep(kms->reset_gpio, 0);
-			usleep_range(5000, 6000);
-			gpiod_set_value_cansleep(kms->biasp_gpio, 1);
-			usleep_range(1000, 2000);
-			gpiod_set_value_cansleep(kms->biasn_gpio, 1);
-			usleep_range(5000, 6000);
-
-			if (kms->bias_i2c) {
-				i2c_smbus_write_byte_data(kms->bias_i2c, 0x00, 0x0f);
-				i2c_smbus_write_byte_data(kms->bias_i2c, 0x01, 0x0f);
-				i2c_smbus_write_byte_data(kms->bias_i2c, 0x03, 0x33);
-			}
-
-			gpiod_set_value_cansleep(kms->reset_gpio, 1);
-			usleep_range(1000, 2000);
-			gpiod_set_value_cansleep(kms->reset_gpio, 0);
-			usleep_range(1000, 2000);
-			gpiod_set_value_cansleep(kms->reset_gpio, 1);
-			usleep_range(10000, 12000);
-
-			dcs_ok = mt6835_panel_init_dcs(dsi);
-			{
-				u32 pwr = mt6835_dsi_dcs_read_reg(dsi, 0x0a);
-
-				dev_info(dev, "stage2 resume: sleepout=%d dcs_ok=%d/16 pwr=0x%08x\n",
-					 sleepout_ok, dcs_ok, pwr);
-			}
-		}
-
-		/* Restore display pipeline config registers (engines still disabled) */
-		for (i = BLK_OVL1_2L; i <= BLK_DSC0; i++)
-			mt6835_restore_block(&kms->blks[i], false);
-
-		if (kms->saved_l0_addr) {
-			writel(kms->saved_l0_con, kms->regs + OVL_L0_CON);
-			writel(kms->saved_l0_pitch, kms->regs + OVL_L0_PITCH);
-			writel(kms->saved_l0_addr, kms->regs + OVL_L0_ADDR);
-		}
-
-		/* Restore MUTEX0 config, then enable engines downstream-to-upstream */
-		mt6835_restore_block(&kms->blks[BLK_MUTEX0], false);
-		writel(kms->saved_dsc_con, kms->blks[BLK_DSC0].base + 0x000);
-		writel(kms->saved_rdma_con, kms->blks[BLK_RDMA0].base + RDMA_GLOBAL_CON);
-		writel(1, kms->blks[BLK_OVL0].base + OVL_EN);
-		writel(1, kms->regs + OVL_EN);
-		writel(readl(dsi + DSI_PHY_LCCON) | LC_HS_TX_EN,
-		       dsi + DSI_PHY_LCCON);
-		writel(kms->saved_dsi_mode, dsi + DSI_MODE_CTRL);
-		writel(kms->saved_mutex_en,
-		       kms->blks[BLK_MUTEX0].base + MUTEX0_EN);
-		writel(0, dsi + DSI_START);
-		writel(1, dsi + DSI_START);
+		mt6835_stage2_hw_on(kms, true);
 	} else if (kms->saved_l0_addr) {
 		writel(kms->saved_l0_con, kms->regs + OVL_L0_CON);
 		writel(kms->saved_l0_pitch, kms->regs + OVL_L0_PITCH);

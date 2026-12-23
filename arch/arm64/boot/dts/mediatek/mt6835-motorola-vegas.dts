@@ -173,15 +173,13 @@
 		      <0x0 0x14010000 0x0 0x1000>,
 		      <0x0 0x14015000 0x0 0x1000>,
 		      <0x0 0x14017000 0x0 0x1000>,
-		      <0x0 0x11e50000 0x0 0x1000>,
-		      <0x0 0x14021000 0x0 0x1000>,
-		      <0x0 0x14022000 0x0 0x1000>;
+		      <0x0 0x11e50000 0x0 0x1000>;
 		reg-names = "ovl1_2l", "mmsys", "mutex0", "ovl0", "rdma0",
 			    "c3d0", "color0", "ccorr0", "aal0", "gamma0",
-			    "postmask0", "dither0", "dsc0", "dsi0", "mipi_tx0",
-			    "larb0", "larb1";
+			    "postmask0", "dither0", "dsc0", "dsi0", "mipi_tx0";
 		interrupts = <GIC_SPI 306 IRQ_TYPE_LEVEL_HIGH 0>;
 		memory-region = <&framebuffer_mem>;
+		iommus = <&disp_iommu 0x21>, <&disp_iommu 0x22>;
 		power-domains = <&scpsys MT6835_POWER_DOMAIN_DISP>;
 		clocks = <&dispsys_config CLK_MM_SMI_IOMMU>,
 			 <&dispsys_config CLK_MM_DISP_DSI>,
