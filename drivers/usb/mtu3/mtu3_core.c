@@ -350,6 +350,32 @@ void mtu3_dev_on_off(struct mtu3 *mtu, int is_on)
 		usb_speed_string(mtu->speed), is_on ? "+" : "-");
 }
 
+/*
+ * Force VBUS on while the device side runs on controllers without a VBUS input,
+ * and release it on stop / system suspend so the IP can enter sleep state
+ * (from Haipeng Lin / xt2575-mainline).
+ */
+static void mtu3_force_vbus(struct mtu3 *mtu, bool on)
+{
+	struct ssusb_mtk *ssusb = mtu->ssusb;
+
+	if (!ssusb->force_vbus)
+		return;
+
+	if (on) {
+		mtu3_clrbits(mtu->ippc_base, SSUSB_U2_CTRL(0),
+			     SSUSB_U2_PORT_OTG_SEL);
+		mtu3_setbits(mtu->mac_base, U3D_MISC_CTRL,
+			     VBUS_FRC_EN | VBUS_ON);
+	} else {
+		mtu3_clrbits(mtu->mac_base, U3D_MISC_CTRL,
+			     VBUS_FRC_EN | VBUS_ON);
+		if (ssusb->dr_mode == USB_DR_MODE_OTG)
+			mtu3_setbits(mtu->ippc_base, SSUSB_U2_CTRL(0),
+				     SSUSB_U2_PORT_OTG_SEL);
+	}
+}
+
 void mtu3_start(struct mtu3 *mtu)
 {
 	void __iomem *mbase = mtu->mac_base;
@@ -360,8 +386,7 @@ void mtu3_start(struct mtu3 *mtu)
 	mtu3_dev_power_on(mtu);
 	ssusb_check_clocks(mtu->ssusb, 0);
 	mtu3_csr_init(mtu);
-	if (of_property_read_bool(mtu->dev->of_node, "mediatek,force-vbus"))
-		mtu3_setbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+	mtu3_force_vbus(mtu, true);
 	mtu3_set_speed(mtu, mtu->speed);
 
 	/* Initialize the default interrupts */
@@ -381,6 +406,7 @@ void mtu3_stop(struct mtu3 *mtu)
 	if (mtu->softconnect)
 		mtu3_dev_on_off(mtu, 0);
 
+	mtu3_force_vbus(mtu, false);
 	mtu->is_active = 0;
 	mtu3_dev_power_down(mtu);
 }
@@ -663,7 +689,7 @@ static void mtu3_regs_init(struct mtu3 *mtu)
 	/* U2/U3 detected by HW */
 	mtu3_writel(mbase, U3D_DEVICE_CONF, 0);
 	/* vbus detected by HW unless board uses force-vbus (e.g. external Type-C TCPC) */
-	if (of_property_read_bool(mtu->dev->of_node, "mediatek,force-vbus"))
+	if (mtu->ssusb->force_vbus)
 		mtu3_setbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
 	else
 		mtu3_clrbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
@@ -1062,6 +1088,9 @@ int ssusb_gadget_suspend(struct ssusb_mtk *ssusb, pm_message_t msg)
 	if (mtu->connected)
 		return -EBUSY;
 
+	if (mtu->is_active && !PMSG_IS_AUTO(msg))
+		mtu3_force_vbus(mtu, false);
+
 	mtu3_dev_suspend(mtu);
 	synchronize_irq(mtu->irq);
 
@@ -1076,6 +1105,9 @@ int ssusb_gadget_resume(struct ssusb_mtk *ssusb, pm_message_t msg)
 		return 0;
 
 	mtu3_dev_resume(mtu);
+
+	if (mtu->is_active && !PMSG_IS_AUTO(msg))
+		mtu3_force_vbus(mtu, true);
 
 	return 0;
 }
