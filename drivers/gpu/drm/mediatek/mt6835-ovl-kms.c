@@ -74,16 +74,30 @@
 
 /* DSI0 registers */
 #define DSI_START		0x000
+#define  DSI_SLEEPOUT_START	BIT(2)
 #define DSI_INTSTA		0x00c
+#define  DSI_INT_LPRX_RD_RDY	BIT(0)
 #define  DSI_INT_CMD_DONE	BIT(1)
+#define  DSI_INT_SLEEPOUT_DONE	BIT(6)
 #define  DSI_INT_BUSY		BIT(31)
 #define DSI_CON_CTRL		0x010
 #define  DSI_RESET		BIT(0)
 #define  DSI_EN			BIT(1)
+#define  DSI_PHY_RESET		BIT(2)
 #define DSI_MODE_CTRL		0x014
+#define  DSI_SLEEP_MODE		BIT(20)
 #define DSI_CMDQ_SIZE		0x060
+#define  DSI_CMDQ_SIZE_SEL	BIT(15)
+#define DSI_RX_DATA0		0x074
+#define DSI_RACK		0x084
+#define  DSI_RACK_SET		BIT(0)
+#define DSI_TIME_CON0		0x0a0
 #define DSI_PHY_LCCON		0x104
 #define  LC_HS_TX_EN		BIT(0)
+#define DSI_PHY_LD0CON		0x108
+#define  LDX_ULPM_AS_L0		BIT(3)
+#define DSI_SHADOW_DEBUG	0x190
+#define  DSI_BYPASS_SHADOW	BIT(1)
 #define DSI_ROLLBACK_REG	0x1dc
 #define DSI_CMDQ_BASE		0xd00
 
@@ -97,7 +111,8 @@
 #define  AD_DSI_PLL_SDM_ISO_EN	BIT(1)
 #define MIPITX_PLL_CON0		0x02c
 #define MIPITX_PLL_CON1		0x030
-#define  RG_DSI_PLL_EN		BIT(0)
+#define  RG_DSI_PLL_SDM_PCW_CHG	BIT(0)
+#define  RG_DSI_PLL_EN		BIT(4)
 #define MIPITX_PLL_CON4		0x03c
 #define MIPITX_SW_CTRL_CON4	0x060
 
@@ -491,8 +506,7 @@ static int mt6835_snapshot_blocks(struct mt6835_kms *kms,
 		for (off = blk->start; off < blk->end; off += 4) {
 			if (mt6835_skip_reg(i, off))
 				continue;
-			if (readl(blk->base + off) != 0)
-				count++;
+			count++;
 		}
 
 		blk->saved = devm_kcalloc(dev, count, sizeof(*blk->saved), GFP_KERNEL);
@@ -500,16 +514,11 @@ static int mt6835_snapshot_blocks(struct mt6835_kms *kms,
 			return -ENOMEM;
 
 		for (off = blk->start; off < blk->end; off += 4) {
-			u32 v;
-
 			if (mt6835_skip_reg(i, off))
 				continue;
-			v = readl(blk->base + off);
-			if (v != 0) {
-				blk->saved[idx].off = off;
-				blk->saved[idx].val = v;
-				idx++;
-			}
+			blk->saved[idx].off = off;
+			blk->saved[idx].val = readl(blk->base + off);
+			idx++;
 		}
 		blk->nsaved = idx;
 	}
@@ -535,7 +544,7 @@ static void mt6835_restore_block(const struct mt6835_disp_blk *blk, bool is_mmsy
 		} else if (is_mmsys && off == MMSYS_CG_CON1) {
 			writel(~val, blk->base + MMSYS_CG_CLR1);
 			writel(val, blk->base + MMSYS_CG_SET1);
-		} else {
+		} else if (val != 0 || readl(blk->base + off) != 0) {
 			writel(val, blk->base + off);
 		}
 	}
@@ -563,27 +572,31 @@ static void mt6835_dsi_wait_idle(void __iomem *dsi)
 	}
 }
 
-static void mt6835_dsi_dcs_write(void __iomem *dsi, const u8 *data, size_t len)
+static bool mt6835_dsi_dcs_write(void __iomem *dsi, const u8 *data, size_t len,
+				 bool generic)
 {
 	u32 word0, payload;
+	bool done = false;
 	int i, nwords, timeout;
 
 	mt6835_dsi_wait_idle(dsi);
 
 	if (len == 1) {
-		word0 = ((u32)data[0] << 16) | (0x05 << 8) | 0x00;
+		word0 = ((u32)data[0] << 16) |
+			((generic ? 0x03 : 0x05) << 8) | 0x00;
 		writel(word0, dsi + DSI_CMDQ_BASE);
 		nwords = 1;
 	} else if (len == 2) {
 		word0 = ((u32)data[1] << 24) | ((u32)data[0] << 16) |
-			(0x15 << 8) | 0x00;
+			((generic ? 0x23 : 0x15) << 8) | 0x00;
 		writel(word0, dsi + DSI_CMDQ_BASE);
 		nwords = 1;
 	} else {
 		int pwords = DIV_ROUND_UP(len, 4);
+		u8 long_id = generic ? 0x29 : 0x39;
 
 		word0 = (((u32)(len >> 8) & 0xff) << 24) |
-			(((u32)len & 0xff) << 16) | (0x39 << 8) | 0x02;
+			(((u32)len & 0xff) << 16) | (long_id << 8) | 0x02;
 		writel(word0, dsi + DSI_CMDQ_BASE);
 		for (i = 0; i < pwords; i++) {
 			size_t off = i * 4;
@@ -601,18 +614,53 @@ static void mt6835_dsi_dcs_write(void __iomem *dsi, const u8 *data, size_t len)
 		nwords = 1 + pwords;
 	}
 
-	writel(nwords, dsi + DSI_CMDQ_SIZE);
+	writel(nwords | DSI_CMDQ_SIZE_SEL, dsi + DSI_CMDQ_SIZE);
 	writel(0, dsi + DSI_INTSTA);
 	writel(0, dsi + DSI_START);
 	writel(1, dsi + DSI_START);
 
 	for (timeout = 0; timeout < 500; timeout++) {
-		if (readl(dsi + DSI_INTSTA) & DSI_INT_CMD_DONE)
+		if (readl(dsi + DSI_INTSTA) & DSI_INT_CMD_DONE) {
+			done = true;
 			break;
+		}
 		usleep_range(50, 100);
 	}
 	writel(0, dsi + DSI_INTSTA);
 	writel(0, dsi + DSI_START);
+	return done;
+}
+
+static u32 mt6835_dsi_dcs_read_reg(void __iomem *dsi, u8 reg)
+{
+	int timeout;
+	u32 val = 0;
+
+	mt6835_dsi_wait_idle(dsi);
+	writel(0x00000604 | ((u32)reg << 16), dsi + DSI_CMDQ_BASE);
+	writel(1 | DSI_CMDQ_SIZE_SEL, dsi + DSI_CMDQ_SIZE);
+	writel(0, dsi + DSI_INTSTA);
+	writel(0, dsi + DSI_START);
+	writel(1, dsi + DSI_START);
+
+	for (timeout = 0; timeout < 500; timeout++) {
+		if (readl(dsi + DSI_INTSTA) & DSI_INT_LPRX_RD_RDY) {
+			val = readl(dsi + DSI_RX_DATA0);
+			break;
+		}
+		usleep_range(50, 100);
+	}
+
+	for (timeout = 0; timeout < 1000; timeout++) {
+		writel(readl(dsi + DSI_RACK) | DSI_RACK_SET, dsi + DSI_RACK);
+		if (!(readl(dsi + DSI_INTSTA) & DSI_INT_BUSY))
+			break;
+		usleep_range(10, 20);
+	}
+
+	writel(0, dsi + DSI_INTSTA);
+	writel(0, dsi + DSI_START);
+	return val;
 }
 
 static void mt6835_mipitx_unprepare(void __iomem *mipitx)
@@ -639,68 +687,156 @@ static void mt6835_mipitx_prepare(struct mt6835_kms *kms)
 {
 	const struct mt6835_disp_blk *blk = &kms->blks[BLK_MIPI_TX0];
 	void __iomem *mipitx = blk->base;
-	u32 pll_pwr = mt6835_saved_val(blk, MIPITX_PLL_PWR, 0x101);
 	u32 pll_con0 = mt6835_saved_val(blk, MIPITX_PLL_CON0, 0x4f89d89d);
 	u32 pll_con1 = mt6835_saved_val(blk, MIPITX_PLL_CON1, 0x33076111);
-	u32 sw_con4 = mt6835_saved_val(blk, MIPITX_SW_CTRL_CON4, 0);
 	u32 v;
+	int i;
 
-	mt6835_restore_block(blk, false);
+	for (i = 0; i < blk->nsaved; i++) {
+		u16 off = blk->saved[i].off;
 
+		if (off == MIPITX_LANE_CON || off == 0x014 ||
+		    off == MIPITX_PLL_PWR || off == MIPITX_PLL_CON0 ||
+		    off == MIPITX_PLL_CON1 || off == MIPITX_PLL_CON4 ||
+		    off == MIPITX_SW_CTRL_CON4)
+			continue;
+		writel(blk->saved[i].val, mipitx + off);
+	}
+
+	writel(0x0, mipitx + 0x014);
 	writel(0x00FF12E0, mipitx + MIPITX_PLL_CON4);
-	writel(0x3FFF0088, mipitx + MIPITX_LANE_CON);
-	writel(0x3FFF00C8, mipitx + MIPITX_LANE_CON);
+	writel(0x3FFF0180, mipitx + MIPITX_LANE_CON);
+	usleep_range(500, 600);
+	writel(0x3FFF0080, mipitx + MIPITX_LANE_CON);
 
 	v = readl(mipitx + MIPITX_PLL_PWR) | AD_DSI_PLL_SDM_PWR_ON;
 	writel(v, mipitx + MIPITX_PLL_PWR);
 	usleep_range(30, 100);
 	v &= ~AD_DSI_PLL_SDM_ISO_EN;
 	writel(v, mipitx + MIPITX_PLL_PWR);
-	writel(pll_pwr, mipitx + MIPITX_PLL_PWR);
 
 	writel(pll_con0, mipitx + MIPITX_PLL_CON0);
+	writel(pll_con1 & ~RG_DSI_PLL_EN, mipitx + MIPITX_PLL_CON1);
 	writel(pll_con1 | RG_DSI_PLL_EN, mipitx + MIPITX_PLL_CON1);
 	usleep_range(50, 100);
 
-	if (sw_con4)
-		writel(sw_con4, mipitx + MIPITX_SW_CTRL_CON4);
+	writel(readl(mipitx + MIPITX_SW_CTRL_CON4) | BIT(0),
+	       mipitx + MIPITX_SW_CTRL_CON4);
 }
 
-static void mt6835_panel_init_dcs(void __iomem *dsi)
+static void mt6835_mipitx_pre_oe(void __iomem *mipitx, bool en)
+{
+	static const u16 pre_oe_offs[] = {
+		0x148, 0x168, 0x248, 0x268, 0x348,
+		0x368, 0x448, 0x468, 0x548, 0x568,
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(pre_oe_offs); i++) {
+		u32 v = readl(mipitx + pre_oe_offs[i]);
+
+		if (en)
+			v |= BIT(0);
+		else
+			v &= ~BIT(0);
+		writel(v, mipitx + pre_oe_offs[i]);
+	}
+}
+
+static bool mt6835_dsi_exit_ulps(void __iomem *dsi, void __iomem *mipitx)
+{
+	bool ok = false;
+	u32 tcon0;
+	int i;
+
+	writel(readl(dsi + DSI_CON_CTRL) | DSI_PHY_RESET, dsi + DSI_CON_CTRL);
+	writel(readl(dsi + DSI_CON_CTRL) & ~DSI_PHY_RESET, dsi + DSI_CON_CTRL);
+
+	mt6835_mipitx_pre_oe(mipitx, true);
+
+	writel(0, dsi + DSI_INTSTA);
+	writel(readl(dsi + DSI_PHY_LD0CON) | LDX_ULPM_AS_L0,
+	       dsi + DSI_PHY_LD0CON);
+	writel(readl(dsi + DSI_MODE_CTRL) | DSI_SLEEP_MODE,
+	       dsi + DSI_MODE_CTRL);
+	tcon0 = readl(dsi + DSI_TIME_CON0);
+	if ((tcon0 & 0xffff) == 0)
+		writel((tcon0 & ~0xffffU) | 0x7f, dsi + DSI_TIME_CON0);
+
+	/* Free SW control on D2/D0/CK/D1/D3 */
+	{
+		static const u16 sw_ctl_offs[] = {
+			0x144, 0x244, 0x344, 0x444, 0x544,
+		};
+		for (i = 0; i < ARRAY_SIZE(sw_ctl_offs); i++)
+			writel(readl(mipitx + sw_ctl_offs[i]) & ~BIT(0),
+			       mipitx + sw_ctl_offs[i]);
+	}
+
+	writel(0, dsi + DSI_START);
+	writel(DSI_SLEEPOUT_START, dsi + DSI_START);
+
+	for (i = 0; i < 500; i++) {
+		if (readl(dsi + DSI_INTSTA) & DSI_INT_SLEEPOUT_DONE) {
+			ok = true;
+			break;
+		}
+		usleep_range(50, 100);
+	}
+
+	writel(readl(dsi + DSI_PHY_LD0CON) & ~LDX_ULPM_AS_L0,
+	       dsi + DSI_PHY_LD0CON);
+	writel(readl(dsi + DSI_MODE_CTRL) & ~DSI_SLEEP_MODE,
+	       dsi + DSI_MODE_CTRL);
+	writel(0, dsi + DSI_START);
+	writel(0, dsi + DSI_INTSTA);
+
+	writel(readl(dsi + DSI_CON_CTRL) | DSI_RESET, dsi + DSI_CON_CTRL);
+	writel(readl(dsi + DSI_CON_CTRL) & ~DSI_RESET, dsi + DSI_CON_CTRL);
+
+	return ok;
+}
+
+static int mt6835_panel_init_dcs(void __iomem *dsi)
 {
 	static const u8 cmd01[] = { 0x00, 0x00 };
 	static const u8 cmd02[] = { 0xff, 0x87, 0x25, 0x01 };
 	static const u8 cmd03[] = { 0x00, 0x80 };
 	static const u8 cmd04[] = { 0xff, 0x87, 0x25 };
 	static const u8 cmd05[] = { 0x00, 0xb0 };
-	static const u8 cmd06[] = { 0xca, 0x05, 0x05, 0x0b, 0x00 };
+	static const u8 cmd06[] = { 0xca, 0x05, 0x05, 0x0b };
 	static const u8 cmd07[] = { 0x00, 0xb5 };
-	static const u8 cmd08[] = { 0xca, 0x03, 0x00, 0x80 };
-	static const u8 cmd09[] = { 0xa7, 0x03 };
-	static const u8 cmd10[] = { 0x53, 0x2c };
-	static const u8 cmd11[] = { 0x55, 0x01 };
-	static const u8 cmd12[] = { 0x35, 0x00 };
-	static const u8 cmd13[] = { 0x11, 0x00 };
-	static const u8 cmd14[] = { 0x29, 0x00 };
-	static const u8 cmd15[] = { 0x51, 0xfc, 0x0f };
+	static const u8 cmd08[] = { 0xca, 0x03 };
+	static const u8 cmd09[] = { 0x00, 0x80 };
+	static const u8 cmd10[] = { 0xa7, 0x03 };
+	static const u8 cmd11[] = { 0x53, 0x2c };
+	static const u8 cmd12[] = { 0x55, 0x01 };
+	static const u8 cmd13[] = { 0x35, 0x00 };
+	static const u8 cmd14[] = { 0x11, 0x00 };
+	static const u8 cmd15[] = { 0x29, 0x00 };
+	static const u8 cmd16[] = { 0x51, 0xfc, 0x0f };
+	int ok = 0;
 
-	mt6835_dsi_dcs_write(dsi, cmd01, sizeof(cmd01));
-	mt6835_dsi_dcs_write(dsi, cmd02, sizeof(cmd02));
-	mt6835_dsi_dcs_write(dsi, cmd03, sizeof(cmd03));
-	mt6835_dsi_dcs_write(dsi, cmd04, sizeof(cmd04));
-	mt6835_dsi_dcs_write(dsi, cmd05, sizeof(cmd05));
-	mt6835_dsi_dcs_write(dsi, cmd06, sizeof(cmd06));
-	mt6835_dsi_dcs_write(dsi, cmd07, sizeof(cmd07));
-	mt6835_dsi_dcs_write(dsi, cmd08, sizeof(cmd08));
-	mt6835_dsi_dcs_write(dsi, cmd09, sizeof(cmd09));
-	mt6835_dsi_dcs_write(dsi, cmd10, sizeof(cmd10));
-	mt6835_dsi_dcs_write(dsi, cmd11, sizeof(cmd11));
-	mt6835_dsi_dcs_write(dsi, cmd12, sizeof(cmd12));
-	mt6835_dsi_dcs_write(dsi, cmd13, sizeof(cmd13));
+	ok += mt6835_dsi_dcs_write(dsi, cmd01, sizeof(cmd01), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd02, sizeof(cmd02), true);
+	ok += mt6835_dsi_dcs_write(dsi, cmd03, sizeof(cmd03), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd04, sizeof(cmd04), true);
+	ok += mt6835_dsi_dcs_write(dsi, cmd05, sizeof(cmd05), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd06, sizeof(cmd06), true);
+	ok += mt6835_dsi_dcs_write(dsi, cmd07, sizeof(cmd07), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd08, sizeof(cmd08), true);
+	ok += mt6835_dsi_dcs_write(dsi, cmd09, sizeof(cmd09), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd10, sizeof(cmd10), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd11, sizeof(cmd11), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd12, sizeof(cmd12), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd13, sizeof(cmd13), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd14, sizeof(cmd14), false);
 	msleep(100);
-	mt6835_dsi_dcs_write(dsi, cmd14, sizeof(cmd14));
-	mt6835_dsi_dcs_write(dsi, cmd15, sizeof(cmd15));
+	ok += mt6835_dsi_dcs_write(dsi, cmd15, sizeof(cmd15), false);
+	ok += mt6835_dsi_dcs_write(dsi, cmd16, sizeof(cmd16), false);
 	msleep(20);
+
+	return ok;
 }
 
 static int mt6835_kms_probe(struct platform_device *pdev)
@@ -920,9 +1056,9 @@ static int mt6835_kms_suspend(struct device *dev)
 	usleep_range(16000, 20000);
 
 	/* Panel display off -> sleep in */
-	mt6835_dsi_dcs_write(dsi, &disp_off, 1);
+	mt6835_dsi_dcs_write(dsi, &disp_off, 1, false);
 	msleep(20);
-	mt6835_dsi_dcs_write(dsi, &sleep_in, 1);
+	mt6835_dsi_dcs_write(dsi, &sleep_in, 1, false);
 	msleep(100);
 
 	writel(0, dsi + DSI_START);
@@ -961,29 +1097,6 @@ static int mt6835_kms_resume(struct device *dev)
 			return ret;
 		}
 
-		/* OCP2138 bias on (ENP -> ENN) + panel reset pulse */
-		gpiod_set_value_cansleep(kms->reset_gpio, 0);
-		usleep_range(5000, 6000);
-		gpiod_set_value_cansleep(kms->biasp_gpio, 1);
-		usleep_range(1000, 2000);
-		gpiod_set_value_cansleep(kms->biasn_gpio, 1);
-		usleep_range(5000, 6000);
-
-		if (kms->bias_i2c) {
-			i2c_smbus_write_byte_data(kms->bias_i2c, 0x00, 0x0f);
-			i2c_smbus_write_byte_data(kms->bias_i2c, 0x01, 0x0f);
-			i2c_smbus_write_byte_data(kms->bias_i2c, 0x03, 0x33);
-		}
-
-		gpiod_set_value_cansleep(kms->reset_gpio, 1);
-		usleep_range(1000, 2000);
-		gpiod_set_value_cansleep(kms->reset_gpio, 0);
-		usleep_range(1000, 2000);
-		gpiod_set_value_cansleep(kms->reset_gpio, 1);
-		usleep_range(10000, 12000);
-
-		mt6835_mipitx_prepare(kms);
-
 		/* Restore MMINFRA_CONFIG CG0/CG1 and MMSYS clock gates/routing */
 		writel(~kms->saved_mminfra_cg0, kms->mminfra_cfg + 0x108);
 		writel(kms->saved_mminfra_cg0, kms->mminfra_cfg + 0x104);
@@ -1000,16 +1113,50 @@ static int mt6835_kms_resume(struct device *dev)
 			writel(0, kms->larb1 + 0x380 + i * 4);
 		}
 
-		/* Bring DSI0 up in LP CMD mode to send FT8725 DCS init */
+		/* Prepare MIPI_TX0 PLL and exit DSI0 ULPS -> LP-11 before panel reset */
+		mt6835_mipitx_prepare(kms);
 		mt6835_restore_block(&kms->blks[BLK_DSI0], false);
+		writel(0x1f0, dsi + DSI_ROLLBACK_REG);
+		writel(readl(dsi + DSI_SHADOW_DEBUG) | DSI_BYPASS_SHADOW,
+		       dsi + DSI_SHADOW_DEBUG);
+		writel(readl(dsi + DSI_CON_CTRL) | DSI_EN, dsi + DSI_CON_CTRL);
 		writel(readl(dsi + DSI_PHY_LCCON) & ~LC_HS_TX_EN,
 		       dsi + DSI_PHY_LCCON);
-		writel(0x1f0, dsi + DSI_ROLLBACK_REG);
-		writel(readl(dsi + DSI_CON_CTRL) | DSI_RESET, dsi + DSI_CON_CTRL);
-		writel(readl(dsi + DSI_CON_CTRL) & ~DSI_RESET, dsi + DSI_CON_CTRL);
-		writel(readl(dsi + DSI_CON_CTRL) | DSI_EN, dsi + DSI_CON_CTRL);
 		writel(0, dsi + DSI_MODE_CTRL);
-		mt6835_panel_init_dcs(dsi);
+		{
+			bool sleepout_ok = mt6835_dsi_exit_ulps(dsi,
+						kms->blks[BLK_MIPI_TX0].base);
+			int dcs_ok;
+
+			/* OCP2138 bias on (ENP -> ENN) + panel reset pulse + FT8725 DCS init */
+			gpiod_set_value_cansleep(kms->reset_gpio, 0);
+			usleep_range(5000, 6000);
+			gpiod_set_value_cansleep(kms->biasp_gpio, 1);
+			usleep_range(1000, 2000);
+			gpiod_set_value_cansleep(kms->biasn_gpio, 1);
+			usleep_range(5000, 6000);
+
+			if (kms->bias_i2c) {
+				i2c_smbus_write_byte_data(kms->bias_i2c, 0x00, 0x0f);
+				i2c_smbus_write_byte_data(kms->bias_i2c, 0x01, 0x0f);
+				i2c_smbus_write_byte_data(kms->bias_i2c, 0x03, 0x33);
+			}
+
+			gpiod_set_value_cansleep(kms->reset_gpio, 1);
+			usleep_range(1000, 2000);
+			gpiod_set_value_cansleep(kms->reset_gpio, 0);
+			usleep_range(1000, 2000);
+			gpiod_set_value_cansleep(kms->reset_gpio, 1);
+			usleep_range(10000, 12000);
+
+			dcs_ok = mt6835_panel_init_dcs(dsi);
+			{
+				u32 pwr = mt6835_dsi_dcs_read_reg(dsi, 0x0a);
+
+				dev_info(dev, "stage2 resume: sleepout=%d dcs_ok=%d/16 pwr=0x%08x\n",
+					 sleepout_ok, dcs_ok, pwr);
+			}
+		}
 
 		/* Restore display pipeline config registers (engines still disabled) */
 		for (i = BLK_OVL1_2L; i <= BLK_DSC0; i++)
