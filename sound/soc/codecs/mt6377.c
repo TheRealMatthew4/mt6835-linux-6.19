@@ -20,6 +20,7 @@
 #include <sound/core.h>
 
 #include "mt6377.h"
+#include "mt6377-accdet.h"
 #if IS_ENABLED(CONFIG_SND_SOC_MT6377_ACCDET)
 #include "mt6377-accdet.h"
 #endif
@@ -5739,13 +5740,30 @@ static int mt6377_codec_probe(struct snd_soc_component *cmpnt)
 
 static void mt6377_codec_remove(struct snd_soc_component *cmpnt)
 {
+	struct mt6377_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+
+	if (priv->accdet)
+		mt6377_accdet_set_jack(priv->accdet, NULL);
+
 	snd_soc_component_exit_regmap(cmpnt);
+}
+
+static int mt6377_codec_set_jack(struct snd_soc_component *cmpnt,
+				 struct snd_soc_jack *jack, void *data)
+{
+	struct mt6377_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+
+	if (!priv->accdet)
+		return jack ? -EOPNOTSUPP : 0;
+
+	return mt6377_accdet_set_jack(priv->accdet, jack);
 }
 
 static const struct snd_soc_component_driver mt6377_soc_component_driver = {
 	.name = CODEC_MT6377_NAME,
 	.probe = mt6377_codec_probe,
 	.remove = mt6377_codec_remove,
+	.set_jack = mt6377_codec_set_jack,
 	.controls = mt6377_snd_controls,
 	.num_controls = ARRAY_SIZE(mt6377_snd_controls),
 	.dapm_widgets = mt6377_dapm_widgets,
@@ -7317,6 +7335,10 @@ static int mt6377_platform_driver_probe(struct platform_device *pdev)
 			 "%s() fail to parse dts: %d\n", __func__, ret);
 		return ret;
 	}
+
+	priv->accdet = mt6377_accdet_probe(pdev, priv->regmap, priv->reg_vaud28);
+	if (IS_ERR(priv->accdet))
+		return PTR_ERR(priv->accdet);
 
 	return devm_snd_soc_register_component(&pdev->dev,
 					       &mt6377_soc_component_driver,

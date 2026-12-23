@@ -5358,6 +5358,8 @@ struct mt6377_priv {
 
 	/* vow control */
 	int vow_enable;
+	/* headset jack detection, NULL if not wired in DT */
+	struct mt6377_accdet *accdet;
 	int reg_afe_vow_vad_cfg0;
 	int reg_afe_vow_vad_cfg1;
 	int reg_afe_vow_vad_cfg2;
