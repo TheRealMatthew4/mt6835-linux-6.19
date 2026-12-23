@@ -734,6 +734,12 @@
 			mediatek,dmic-mode = <0>;
 			mediatek,mic-type = <1 1 1>;	/* ACC (AC-coupled) like stock */
 			reg-vaud28-supply = <&mt6377_vaud28_reg>;
+			/* 3.5 mm jack detection and headset buttons (from Haipeng Lin / xt2575-mainline) */
+			interrupts-extended = <&mt6377 129 IRQ_TYPE_LEVEL_HIGH>,
+					      <&mt6377 130 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "accdet", "accdet-eint0";
+			io-channels = <&mt6377_auxadc 0x09>;
+			io-channel-names = "accdet";
 			#sound-dai-cells = <1>;
 		};
 

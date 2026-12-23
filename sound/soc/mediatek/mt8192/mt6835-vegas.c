@@ -9,6 +9,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <sound/jack.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
 
@@ -109,17 +110,32 @@ static void vegas_mtkaif_calibration(struct snd_soc_pcm_runtime *rtd)
 		 afe_priv->mtkaif_phase_cycle[0], afe_priv->mtkaif_phase_cycle[1]);
 }
 
+static struct snd_soc_jack vegas_headset_jack;
+
 static int vegas_mt6377_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_component *cmpnt_afe = snd_soc_rtd_to_cpu(rtd, 0)->component;
 	struct snd_soc_component *cmpnt_codec = snd_soc_rtd_to_codec(rtd, 0)->component;
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt_afe);
 	struct mt8192_afe_private *afe_priv = afe->platform_priv;
+	int ret;
 
 	mt6377_set_mtkaif_protocol(cmpnt_codec, MT6377_MTKAIF_PROTOCOL_2_CLK_P2);
 	afe_priv->mtkaif_protocol = MTKAIF_PROTOCOL_2_CLK_P2;
 	vegas_mtkaif_calibration(rtd);
-	return 0;
+
+	ret = snd_soc_card_jack_new(rtd->card, "Headset Jack",
+				    SND_JACK_HEADSET | SND_JACK_BTN_0 |
+				    SND_JACK_BTN_1 | SND_JACK_BTN_2,
+				    &vegas_headset_jack);
+	if (ret)
+		return dev_err_probe(rtd->dev, ret, "cannot create headset jack\n");
+
+	ret = snd_soc_component_set_jack(cmpnt_codec, &vegas_headset_jack, NULL);
+	if (ret == -ENOTSUPP || ret == -EOPNOTSUPP)
+		return 0;
+
+	return ret;
 }
 
 SND_SOC_DAILINK_DEFS(playback1,
